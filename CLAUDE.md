@@ -42,11 +42,11 @@ For each road segment in the selected area:
 - Cache API results (weather roughly hourly) so we stay inside free limits.
 - Limit the selectable area size; show a friendly message if the user zooms out too far.
 - Mobile-first layout; test on real phones.
-- Frontend framework: still being decided (React vs plain JavaScript with Vite). Ask before choosing if it isn't set below.
+- Frontend: TypeScript with Vite (see decisions log). `npm run build` type-checks first, so type errors fail the build.
 
 ## Decisions log
 
-- Framework: Plain JavaScript with Vite (decided 2026-12-06). Leaflet for the map.
+- Framework: TypeScript with Vite, no UI framework (decided 2026-12-06; switched from plain JavaScript the same day). Leaflet for the map.
 - Project name:
 - Salt chart used:
 

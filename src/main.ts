@@ -4,11 +4,12 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import './style.css';
-import { fetchRoads } from './roads.js';
+import { fetchRoads } from './roads';
+import type { BoundingBox, Road } from './roads';
 
 // Starting view: Ithaca, NY (a hilly upstate town) as a placeholder for our
 // demo case study. Change these if we pick a different town.
-const START_CENTER = [42.443, -76.502];
+const START_CENTER: L.LatLngTuple = [42.443, -76.502];
 const START_ZOOM = 14;
 
 // Below this zoom level the visible area is bigger than about one town,
@@ -27,12 +28,12 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 // All drawn roads go in one layer group so we can clear them in one call.
 const roadLayer = L.layerGroup().addTo(map);
 
-const zoomMessage = document.getElementById('zoom-message');
-const checkButton = document.getElementById('check-area');
-const statusLine = document.getElementById('status');
+const zoomMessage = getElement('zoom-message', HTMLDivElement);
+const checkButton = getElement('check-area', HTMLButtonElement);
+const statusLine = getElement('status', HTMLParagraphElement);
 
 // When zoomed out too far: show the message and disable the button.
-function updateZoomState() {
+function updateZoomState(): void {
   const tooFar = map.getZoom() < MIN_ANALYSIS_ZOOM;
   zoomMessage.hidden = !tooFar;
   checkButton.disabled = tooFar;
@@ -42,9 +43,9 @@ updateZoomState();
 
 checkButton.addEventListener('click', loadRoadsForView);
 
-async function loadRoadsForView() {
+async function loadRoadsForView(): Promise<void> {
   const b = map.getBounds();
-  const box = {
+  const box: BoundingBox = {
     south: b.getSouth(),
     west: b.getWest(),
     north: b.getNorth(),
@@ -70,7 +71,7 @@ async function loadRoadsForView() {
   }
 }
 
-function drawRoads(roads) {
+function drawRoads(roads: Road[]): void {
   roadLayer.clearLayers();
 
   for (const road of roads) {
@@ -94,8 +95,22 @@ function drawRoads(roads) {
 
 // Road names come from OpenStreetMap (anyone can edit it), so escape them
 // before putting them into HTML.
-function escapeHtml(text) {
+function escapeHtml(text: string): string {
   const div = document.createElement('div');
   div.textContent = text;
   return div.innerHTML;
+}
+
+// Find an element in index.html by id and check it's the kind we expect.
+// Fails loudly at startup if someone renames an id in the HTML, instead of
+// breaking later with a confusing "cannot read property of null".
+function getElement<T extends HTMLElement>(
+  id: string,
+  kind: { new (): T }
+): T {
+  const el = document.getElementById(id);
+  if (!(el instanceof kind)) {
+    throw new Error(`index.html is missing <${kind.name}> with id="${id}"`);
+  }
+  return el;
 }
