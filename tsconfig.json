@@ -1,0 +1,20 @@
+{
+  // TypeScript settings. Vite does the actual bundling; "tsc" only checks
+  // types (noEmit), which `npm run build` does before building.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true, // lets us import the US map data (.json)
+    "types": ["vite/client"], // lets us import .css files
+    "strict": true, // catch null/undefined mistakes early
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src"]
+}

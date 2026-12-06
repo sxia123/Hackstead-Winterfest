@@ -2,6 +2,39 @@
 // Overpass API. Each road comes back with its shape (list of points) and its
 // OSM tags, which tell us things like the road name and whether it's a bridge.
 
+/** A map area, in degrees of latitude/longitude. */
+export interface BoundingBox {
+  south: number;
+  west: number;
+  north: number;
+  east: number;
+}
+
+/** One road (an OSM "way") in the simple shape the rest of the site uses. */
+export interface Road {
+  id: number; // OSM way id
+  name: string; // e.g. 'State Street', or 'Unnamed residential road'
+  type: string; // the OSM highway tag, e.g. 'residential'
+  isBridge: boolean;
+  lanes: number; // from OSM if tagged, otherwise a guess (see parseLanes)
+  points: [lat: number, lon: number][]; // the road's shape
+}
+
+// What Overpass sends back. We only describe the fields we read.
+type OsmTags = Record<string, string | undefined>;
+
+interface OverpassWay {
+  type: 'way';
+  id: number;
+  tags?: OsmTags;
+  geometry?: { lat: number; lon: number }[];
+}
+
+interface OverpassResponse {
+  elements: { type: string }[];
+  remark?: string; // set when Overpass hit a timeout or other problem
+}
+
 // Overpass is free and run by volunteers, so servers are often busy or down.
 // We try them in this order and use the first one that gives a real answer.
 const OVERPASS_SERVERS = [
@@ -34,26 +67,13 @@ const ROAD_TYPES = [
 // Simple in-memory cache so panning back to an area we already loaded doesn't
 // call Overpass again. Roads don't change during a storm, so this never
 // expires while the page is open.
-const cache = new Map();
+const cache = new Map<string, Road[]>();
 
-/**
- * Fetch roads inside a bounding box.
- * @param {{south:number, west:number, north:number, east:number}} box
- * @returns {Promise<Array<Road>>}
- *
- * A Road looks like:
- * {
- *   id: 12345,                // OSM way id
- *   name: 'State Street',     // or a fallback like 'Unnamed residential road'
- *   type: 'residential',      // the OSM highway tag
- *   isBridge: true,
- *   lanes: 2,                 // from OSM if tagged, otherwise a guess (see below)
- *   points: [[lat, lon], ...] // the road's shape
- * }
- */
-export async function fetchRoads(box) {
+/** Fetch the drivable roads inside a bounding box. */
+export async function fetchRoads(box: BoundingBox): Promise<Road[]> {
   const key = cacheKey(box);
-  if (cache.has(key)) return cache.get(key);
+  const cached = cache.get(key);
+  if (cached) return cached;
 
   const typePattern = `^(${ROAD_TYPES.join('|')})(_link)?$`;
   const bbox = `${box.south},${box.west},${box.north},${box.east}`;
@@ -68,17 +88,25 @@ export async function fetchRoads(box) {
 
   const json = await queryOverpass(query);
   const roads = json.elements
-    .filter((el) => el.type === 'way' && el.geometry)
+    .filter(isWayWithGeometry)
     .map(toRoad);
 
   cache.set(key, roads);
   return roads;
 }
 
+// "Type guard": tells TypeScript that elements passing this check are ways
+// that have geometry, so toRoad can use way.geometry safely.
+function isWayWithGeometry(
+  el: { type: string }
+): el is OverpassWay & { geometry: { lat: number; lon: number }[] } {
+  return el.type === 'way' && Array.isArray((el as OverpassWay).geometry);
+}
+
 // Send the query to each server in turn (two rounds) and return the first
 // good JSON answer. Throws only if every attempt fails.
-async function queryOverpass(query) {
-  const errors = [];
+async function queryOverpass(query: string): Promise<OverpassResponse> {
+  const errors: string[] = [];
 
   for (let round = 0; round < 2; round++) {
     if (round > 0) await sleep(RETRY_DELAY_MS);
@@ -87,7 +115,8 @@ async function queryOverpass(query) {
       try {
         return await queryOneServer(url, query);
       } catch (err) {
-        errors.push(`${new URL(url).host}: ${err.message}`);
+        const message = err instanceof Error ? err.message : String(err);
+        errors.push(`${new URL(url).host}: ${message}`);
       }
     }
   }
@@ -95,7 +124,10 @@ async function queryOverpass(query) {
   throw new Error('All Overpass servers failed:\n' + errors.join('\n'));
 }
 
-async function queryOneServer(url, query) {
+async function queryOneServer(
+  url: string,
+  query: string
+): Promise<OverpassResponse> {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -108,7 +140,7 @@ async function queryOneServer(url, query) {
 
   // A broken server can answer "200 OK" with an HTML error page instead of
   // JSON, so parsing can fail even when the status looks fine.
-  const json = await response.json().catch(() => {
+  const json: OverpassResponse = await response.json().catch(() => {
     throw new Error('answer was not JSON');
   });
 
@@ -117,18 +149,24 @@ async function queryOneServer(url, query) {
   if (json.remark && /error/i.test(json.remark)) {
     throw new Error(json.remark);
   }
+  if (!Array.isArray(json.elements)) {
+    throw new Error('answer had no elements list');
+  }
 
   return json;
 }
 
-function sleep(ms) {
+function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 // Turn one raw Overpass "way" into our simpler Road object.
-function toRoad(way) {
-  const tags = way.tags || {};
-  const type = tags.highway;
+function toRoad(
+  way: OverpassWay & { geometry: { lat: number; lon: number }[] }
+): Road {
+  const tags = way.tags ?? {};
+  // The query only matches ways with a highway tag, so this is always set.
+  const type = tags.highway ?? 'unknown';
 
   return {
     id: way.id,
@@ -145,15 +183,15 @@ function toRoad(way) {
 // Lane count matters for salt totals (salt rates are per lane-mile).
 // Many OSM roads don't have a "lanes" tag, so we fall back to a typical
 // value: one-way roads usually have 1 lane, two-way roads usually 2.
-function parseLanes(tags, type) {
-  const tagged = parseInt(tags.lanes, 10);
+function parseLanes(tags: OsmTags, type: string): number {
+  const tagged = parseInt(tags.lanes ?? '', 10);
   if (tagged > 0) return tagged;
   if (tags.oneway === 'yes' || type.endsWith('_link')) return 1;
   return 2;
 }
 
 // Round the box edges so tiny pans still hit the cache.
-function cacheKey(box) {
+function cacheKey(box: BoundingBox): string {
   return [box.south, box.west, box.north, box.east]
     .map((n) => n.toFixed(3))
     .join(',');
