@@ -66,7 +66,9 @@ export class RoadsLayer {
       const report = pointReport(fc, hour, mid[0], mid[1]);
       let level = riskLevel(report.iceRisk || 0);
       const reasons = [`Air temperature about ${Math.round(report.tempF)}°F`];
-      if (report.recentPrecipIn >= 0.005) reasons.push('Rain or snow in the last 3 hours');
+      if (report.freezingRain) reasons.push('Freezing rain forecast');
+      else if (report.recentPrecipIn >= 0.005) reasons.push('Rain or snow in the last 3 hours');
+      if (report.snowDepthIn >= 1) reasons.push(`About ${Math.round(report.snowDepthIn)} in of snow on the ground`);
       if (item.road.isBridge) {
         level = raiseLevel(level);
         reasons.push('Bridge: freezes before other roads');

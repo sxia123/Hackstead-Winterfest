@@ -47,7 +47,8 @@ For each road segment in the selected area:
 ## Decisions log
 
 - Framework: TypeScript with Vite, no UI framework (decided 2026-12-06; switched from plain JavaScript the same day). Leaflet for the map.
-- UI: full-screen dark weather map in the style of Windy.com (our own design, no copied branding): layer picker, animated wind, timeline with play, color legend, tap-for-details card. Colors and wind are drawn on land only (decided 2026-12-06).
+- UI: full-screen dark weather map in the style of Windy.com (our own design, no copied branding): layer picker (ice risk, new snow, snow on ground, temperature), falling-snow animation (wind removed), timeline with play, color legend, tap-for-details card. Colors and snow are drawn on land only (decided 2026-12-06).
+- Challenge fit: a "What should I do?" guide covers prepare / during / after a storm for families, neighbors and road crews, with official NWS alerts and checklists. Every safety tip must cite an official source in `src/guidance/advice.ts`; never write safety or medical advice from memory (decided 2026-12-06).
 - Coverage: lower 48 US states first; Alaska and Hawaii need their own weather grids. Country view uses a coarse ~400-point Open-Meteo grid fetched by the browser and cached for an hour, to stay inside Open-Meteo's free limits (600/min, 10,000/day).
 - Project name:
 - Salt chart used:

@@ -1,7 +1,7 @@
 // The color key at the bottom: what each color means for the current layer.
 
 import { getElement } from './dom';
-import { cssGradient } from '../weather/layers';
+import { cssGradient, toPosition } from '../weather/layers';
 import type { LayerInfo } from '../weather/layers';
 
 const title = getElement('legend-title', HTMLDivElement);
@@ -15,7 +15,7 @@ export function renderLegend(layer: LayerInfo): void {
     ...layer.ticks.map((tick) => {
       const span = document.createElement('span');
       span.textContent = tick.label;
-      const pct = ((tick.value - layer.min) / (layer.max - layer.min)) * 100;
+      const pct = toPosition(layer, tick.value) * 100;
       span.style.left = `${pct}%`;
       return span;
     })

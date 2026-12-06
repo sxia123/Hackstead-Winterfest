@@ -24,9 +24,15 @@ export const GRID_ROWS = Math.round((GRID.latMax - GRID.latMin) / GRID.dLat) + 1
 export const GRID_COLS = Math.round((GRID.lonMax - GRID.lonMin) / GRID.dLon) + 1;
 
 const FORECAST_HOURS = 48;
-const CACHE_KEY = 'forecast-grid-v1';
+// Bump the version whenever the saved shape changes, so old copies are ignored.
+const CACHE_KEY = 'forecast-grid-v2';
 const CACHE_MAX_AGE_MS = 60 * 60 * 1000; // one hour
 const POINTS_PER_REQUEST = 200;
+
+// WMO weather codes for freezing drizzle (56, 57) and freezing rain (66, 67).
+// Freezing rain is rain that freezes on contact: the worst case for roads
+// and power lines.
+const FREEZING_CODES = new Set([56, 57, 66, 67]);
 
 /**
  * Forecast values on the grid. Each field is a list with one entry per
@@ -38,9 +44,11 @@ export interface Forecast {
   fetchedAt: number;
   tempF: Float32Array[];
   precipIn: Float32Array[]; // rain + melted snow during that hour, inches
+  snowIn: Float32Array[]; // new snow during that hour, inches
+  snowTotalIn: Float32Array[]; // new snow from now up to that hour, inches
+  snowDepthIn: Float32Array[]; // snow on the ground, inches
   windMph: Float32Array[];
-  windU: Float32Array[]; // wind toward the east, mph
-  windV: Float32Array[]; // wind toward the north, mph
+  freezingRain: Float32Array[]; // 1 = freezing rain/drizzle that hour, 0 = no
   iceRisk: Float32Array[]; // 0..1, see risk.ts
 }
 
@@ -58,8 +66,10 @@ interface CachedForecast {
   times: string[]; // ISO hours in UTC, e.g. "2026-12-06T18:00"
   temp: number[][]; // [point][hour]
   precip: number[][];
+  snowfall: number[][]; // inches
+  snowDepthFt: number[][]; // Open-Meteo gives snow depth in FEET
+  code: number[][]; // WMO weather code
   windSpeed: number[][];
-  windDir: number[][]; // direction the wind blows FROM, degrees
 }
 
 /** Grid cells on or next to land (neighbors keep coastlines smooth). */
@@ -113,8 +123,10 @@ async function fetchFromOpenMeteo(): Promise<CachedForecast> {
     times: points[0].hourly.time,
     temp: points.map((p) => p.hourly.temperature_2m),
     precip: points.map((p) => p.hourly.precipitation),
+    snowfall: points.map((p) => p.hourly.snowfall),
+    snowDepthFt: points.map((p) => p.hourly.snow_depth),
+    code: points.map((p) => p.hourly.weather_code),
     windSpeed: points.map((p) => p.hourly.wind_speed_10m),
-    windDir: points.map((p) => p.hourly.wind_direction_10m),
   };
 }
 
@@ -123,8 +135,10 @@ interface OpenMeteoPoint {
     time: string[];
     temperature_2m: number[];
     precipitation: number[];
+    snowfall: number[];
+    snow_depth: number[];
+    weather_code: number[];
     wind_speed_10m: number[];
-    wind_direction_10m: number[];
   };
 }
 
@@ -134,11 +148,11 @@ async function requestChunk(
   const params = new URLSearchParams({
     latitude: cells.map((c) => c.lat.toFixed(2)).join(','),
     longitude: cells.map((c) => c.lon.toFixed(2)).join(','),
-    hourly: 'temperature_2m,precipitation,wind_speed_10m,wind_direction_10m',
+    hourly: 'temperature_2m,precipitation,snowfall,snow_depth,weather_code,wind_speed_10m',
     forecast_hours: String(FORECAST_HOURS),
     temperature_unit: 'fahrenheit',
     wind_speed_unit: 'mph',
-    precipitation_unit: 'inch',
+    precipitation_unit: 'inch', // also makes snowfall inches (snow depth stays in feet)
     timezone: 'GMT',
   });
   const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
@@ -165,20 +179,26 @@ function buildForecast(raw: CachedForecast): Forecast {
     fetchedAt: raw.fetchedAt,
     tempF: emptyGrids(),
     precipIn: emptyGrids(),
+    snowIn: emptyGrids(),
+    snowTotalIn: emptyGrids(),
+    snowDepthIn: emptyGrids(),
     windMph: emptyGrids(),
-    windU: emptyGrids(),
-    windV: emptyGrids(),
+    freezingRain: emptyGrids(),
     iceRisk: emptyGrids(),
   };
 
   raw.cells.forEach((cell, p) => {
+    let snowSoFar = 0;
     for (let h = 0; h < times.length; h++) {
       const src = h + first; // hour index in the raw arrays
       const temp = num(raw.temp[p][src]);
-      const speed = num(raw.windSpeed[p][src]);
-      // Wind direction is where wind comes FROM; turn it into a
-      // "blowing toward" vector (u = east, v = north).
-      const dirRad = (num(raw.windDir[p][src]) * Math.PI) / 180;
+      const snow = num(raw.snowfall[p][src]) || 0;
+      const depthIn = num(raw.snowDepthFt[p][src]) * 12;
+      const freezing = FREEZING_CODES.has(raw.code[p][src]) ? 1 : 0;
+
+      // Each hour's value covers the hour BEFORE that time, so the snow
+      // that falls "from now on" starts counting at hour 1.
+      if (h > 0) snowSoFar += snow;
 
       // Rain/snow in this hour and the 2 hours before it.
       let recent = 0;
@@ -186,10 +206,17 @@ function buildForecast(raw: CachedForecast): Forecast {
 
       fc.tempF[h][cell] = temp;
       fc.precipIn[h][cell] = num(raw.precip[p][src]);
-      fc.windMph[h][cell] = speed;
-      fc.windU[h][cell] = -speed * Math.sin(dirRad);
-      fc.windV[h][cell] = -speed * Math.cos(dirRad);
-      fc.iceRisk[h][cell] = iceRiskScore(temp, recent);
+      fc.snowIn[h][cell] = snow;
+      fc.snowTotalIn[h][cell] = snowSoFar;
+      fc.snowDepthIn[h][cell] = depthIn;
+      fc.windMph[h][cell] = num(raw.windSpeed[p][src]);
+      fc.freezingRain[h][cell] = freezing;
+      fc.iceRisk[h][cell] = iceRiskScore({
+        tempF: temp,
+        recentPrecipIn: recent,
+        freezingRain: freezing === 1,
+        snowDepthIn: depthIn || 0,
+      });
     }
   });
   return fc;
@@ -211,6 +238,7 @@ function readCache(): CachedForecast | null {
 
 function writeCache(data: CachedForecast): void {
   try {
+    localStorage.removeItem('forecast-grid-v1'); // old format, no longer used
     localStorage.setItem(CACHE_KEY, JSON.stringify(data));
   } catch {
     // Storage full or blocked (private browsing): just skip caching.
@@ -273,17 +301,17 @@ export function sampleAt(values: Float32Array, fr: number, fc: number): number {
 /** Everything we know about one spot at one (possibly fractional) hour. */
 export interface PointReport {
   tempF: number;
-  precipIn: number;
-  recentPrecipIn: number;
   windMph: number;
-  windFrom: number; // degrees, direction the wind comes from
+  recentPrecipIn: number;
+  snowRateIn: number; // snow falling this hour, inches
+  snowTotalIn: number; // new snow from now until this hour
+  snowDepthIn: number;
+  freezingRain: boolean;
   iceRisk: number;
 }
 
 export function pointReport(fc: Forecast, hour: number, lat: number, lon: number): PointReport {
   const at = (field: ForecastField) => sampleGrid(blendHours(fc[field], hour), lat, lon);
-  const u = at('windU');
-  const v = at('windV');
   const h = Math.round(hour);
   let recent = 0;
   for (let k = Math.max(0, h - 2); k <= h; k++) {
@@ -291,10 +319,38 @@ export function pointReport(fc: Forecast, hour: number, lat: number, lon: number
   }
   return {
     tempF: at('tempF'),
-    precipIn: at('precipIn'),
-    recentPrecipIn: recent,
     windMph: at('windMph'),
-    windFrom: ((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360,
+    recentPrecipIn: recent,
+    snowRateIn: at('snowIn'),
+    snowTotalIn: at('snowTotalIn'),
+    snowDepthIn: at('snowDepthIn'),
+    freezingRain: sampleGrid(fc.freezingRain[h], lat, lon) >= 0.5,
     iceRisk: at('iceRisk'),
+  };
+}
+
+/** One spot, every hour of the forecast (used by the "What should I do?" guide). */
+export interface PointSeries {
+  times: Date[];
+  tempF: number[];
+  windMph: number[];
+  snowIn: number[];
+  snowDepthIn: number[];
+  freezingRain: boolean[];
+  iceRisk: number[];
+}
+
+export function pointSeries(fc: Forecast, lat: number, lon: number): PointSeries {
+  const each = (field: ForecastField) => fc[field].map((grid) => sampleGrid(grid, lat, lon));
+  return {
+    times: fc.times,
+    tempF: each('tempF'),
+    windMph: each('windMph'),
+    snowIn: each('snowIn').map((v) => v || 0),
+    snowDepthIn: each('snowDepthIn').map((v) => v || 0),
+    // The map blends nearby grid points; call it freezing rain if the
+    // nearby points mostly agree.
+    freezingRain: each('freezingRain').map((v) => v >= 0.5),
+    iceRisk: each('iceRisk'),
   };
 }

@@ -34,6 +34,13 @@ export const RISK_LEVELS: Record<RiskLevel, RiskInfo> = {
 export const MEDIUM_AT = 0.3;
 export const HIGH_AT = 0.65;
 
+export interface IceInputs {
+  tempF: number;
+  recentPrecipIn: number; // rain + melted snow in the last 3 hours
+  freezingRain: boolean; // forecast says freezing rain or drizzle
+  snowDepthIn: number; // snow already on the ground
+}
+
 /**
  * Ice risk score from 0 (no risk) to 1 (very likely icy).
  *
@@ -43,11 +50,18 @@ export const HIGH_AT = 0.65;
  *   last 3 hours. Wet + freezing is the dangerous combination.
  * - A hard freeze on dry roads still scores "medium", because melted snow
  *   or earlier rain can refreeze as black ice.
+ * - Freezing rain glazes roads directly, so it always scores "high".
+ * - Snow on the ground at or below freezing can pack down and refreeze on
+ *   roads, so it scores at least "medium".
  */
-export function iceRiskScore(tempF: number, recentPrecipIn: number): number {
+export function iceRiskScore({ tempF, recentPrecipIn, freezingRain, snowDepthIn }: IceInputs): number {
+  if (tempF !== tempF) return NaN; // no data
   const cold = clamp((36 - tempF) / 8, 0, 1);
   const wet = clamp(recentPrecipIn / 0.05, 0, 1);
-  return cold * (0.45 + 0.55 * wet);
+  let score = cold * (0.45 + 0.55 * wet);
+  if (freezingRain) score = Math.max(score, 0.9);
+  if (snowDepthIn >= 1 && tempF <= 32) score = Math.max(score, MEDIUM_AT + 0.05);
+  return score;
 }
 
 export function riskLevel(score: number): RiskLevel {

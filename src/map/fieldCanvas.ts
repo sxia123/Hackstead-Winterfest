@@ -10,7 +10,7 @@
 import type L from 'leaflet';
 import { GRID, GRID_COLS, GRID_ROWS, blendHours, sampleAt } from '../weather/forecast';
 import type { Forecast } from '../weather/forecast';
-import { buildColorTable } from '../weather/layers';
+import { buildColorTable, toPosition } from '../weather/layers';
 import type { LayerInfo } from '../weather/layers';
 import { fitCanvas } from './view';
 import type { ViewGeometry } from './view';
@@ -91,7 +91,6 @@ export class FieldCanvas {
     const rows = Math.ceil(view.height / SAMPLE_STEP);
     const values = blendHours(fc[layer.field], hour);
     const table = this.colorTable(layer);
-    const scale = 255 / (layer.max - layer.min);
 
     // Grid column for each sample column, grid row for each sample row.
     const gridCol = new Float64Array(cols);
@@ -110,8 +109,7 @@ export class FieldCanvas {
         if (gridCol[x] < -1 || gridCol[x] > GRID_COLS) continue;
         const v = sampleAt(values, gridRow, gridCol[x]);
         if (v !== v) continue; // NaN: no data, leave transparent
-        let i = Math.round((v - layer.min) * scale);
-        i = i < 0 ? 0 : i > 255 ? 255 : i;
+        const i = Math.round(toPosition(layer, v) * 255);
         const o = (y * cols + x) * 4;
         out[o] = table[i * 4];
         out[o + 1] = table[i * 4 + 1];

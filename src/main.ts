@@ -3,10 +3,11 @@
 //
 // How it fits together:
 //   weather/forecast.ts  loads hourly forecast for a grid over the lower 48
-//   map/fieldCanvas.ts   paints the chosen layer (ice risk, temperature...)
-//   map/windCanvas.ts    animates wind particles
+//   map/fieldCanvas.ts   paints the chosen layer (ice risk, new snow...)
+//   map/snowCanvas.ts    falling snow / freezing rain animation
 //   map/roadsLayer.ts    colors individual roads when zoomed in to a town
-//   ui/*.ts              search, timeline, legend, details card, messages
+//   guidance/*.ts        "What should I do?": situation, NWS alerts, tips
+//   ui/*.ts              search, timeline, legend, details card, guide
 
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -17,16 +18,17 @@ import { FieldCanvas } from './map/fieldCanvas';
 import { RoadsLayer } from './map/roadsLayer';
 import { computeView } from './map/view';
 import type { ViewGeometry } from './map/view';
-import { WindCanvas } from './map/windCanvas';
+import { SnowCanvas } from './map/snowCanvas';
 import { fetchRoads } from './roads';
 import { getElement } from './ui/dom';
+import { hideGuide, isGuideOpen, setupGuide, showGuide } from './ui/guide';
 import { hideInfoCard, isInfoCardOpen, setupInfoCard, showInfoCard } from './ui/infoCard';
 import { renderLegend } from './ui/legend';
 import { setupSearch } from './ui/search';
 import type { Place } from './ui/search';
 import { Timeline } from './ui/timeline';
 import { hideToast, showToast } from './ui/toast';
-import { loadForecast, pointReport } from './weather/forecast';
+import { loadForecast, pointReport, pointSeries } from './weather/forecast';
 import type { Forecast } from './weather/forecast';
 import { LAYERS } from './weather/layers';
 import type { LayerId } from './weather/layers';
@@ -69,12 +71,12 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 }).addTo(map);
 
 // Our own layers get their own "panes" so they stack in the right order:
-// weather colors, then wind, then roads (Leaflet's overlay pane, z 400).
+// weather colors, then falling snow, then roads (Leaflet's overlay pane, z 400).
 map.createPane('fieldPane').style.zIndex = '350';
-map.createPane('windPane').style.zIndex = '360';
+map.createPane('snowPane').style.zIndex = '360';
 
 const field = new FieldCanvas(map, 'fieldPane');
-const wind = new WindCanvas(map, 'windPane');
+const snow = new SnowCanvas(map, 'snowPane');
 const roads = new RoadsLayer(map);
 
 // ---------- State ----------
@@ -104,7 +106,7 @@ function redrawView(): void {
   state.view = computeView(map);
   document.body.classList.toggle('is-street-zoom', map.getZoom() >= STREET_ZOOM);
   field.draw(state.view, state.forecast, LAYERS[state.layer], state.hour);
-  wind.setView(state.view, state.forecast, state.hour);
+  snow.setView(state.view, state.forecast, state.hour);
   updateRoadsButton();
 }
 
@@ -124,14 +126,14 @@ function redrawTime(): void {
   }
   state.lastDraw = performance.now();
   field.draw(state.view, state.forecast, LAYERS[state.layer], state.hour);
-  wind.updateWind(state.forecast, state.hour);
+  snow.updateSnow(state.forecast, state.hour);
   if (roads.count > 0) roads.recolor(state.forecast, state.hour);
   refreshInfoCard();
 }
 
 map.on('zoomstart', () => {
   field.hide();
-  wind.stop();
+  snow.stop();
 });
 map.on('moveend', redrawView);
 map.on('resize', redrawView);
@@ -156,8 +158,8 @@ layerButtons.forEach((button) => {
 });
 renderLegend(LAYERS[state.layer]);
 
-const windToggle = getElement('wind-toggle', HTMLInputElement);
-windToggle.addEventListener('change', () => wind.setEnabled(windToggle.checked));
+const snowToggle = getElement('snow-toggle', HTMLInputElement);
+snowToggle.addEventListener('change', () => snow.setEnabled(snowToggle.checked));
 
 // ---------- Tapping the map / details card ----------
 
@@ -172,13 +174,14 @@ function pickPoint(name: string, latlng: L.LatLng): void {
   }
   state.picked = { name, latlng };
   pickMarker.setLatLng(latlng).addTo(map);
-  refreshInfoCard();
+  if (isGuideOpen()) openGuide(); // guide follows the newly picked place
+  else refreshInfoCard();
 }
 
 function refreshInfoCard(): void {
   const fc = state.forecast;
   const picked = state.picked;
-  if (!fc || !picked) return;
+  if (!fc || !picked || isGuideOpen()) return; // the guide covers the card
   const report = pointReport(fc, state.hour, picked.latlng.lat, picked.latlng.lng);
   if (report.tempF !== report.tempF) return; // NaN: no data here
   const when = fc.times[Math.round(state.hour)];
@@ -196,8 +199,44 @@ setupInfoCard(
     // Fly in, then load the roads once the map has settled.
     map.once('moveend', () => void loadRoads());
     map.flyTo(state.picked.latlng, 14, { duration: 1.6 });
-  }
+  },
+  () => openGuide()
 );
+
+// ---------- "What should I do?" guide ----------
+
+setupGuide(() => {
+  hideGuide();
+  getElement('guide-btn', HTMLButtonElement).focus({ preventScroll: true });
+});
+getElement('guide-btn', HTMLButtonElement).addEventListener('click', () => openGuide());
+
+// Zoom level from which the map center is a good guess for "here".
+const CENTER_GUESS_ZOOM = 8;
+
+function openGuide(): void {
+  const fc = state.forecast;
+  if (!fc) {
+    showToast('The forecast is still loading. Try again in a moment.', { durationMs: 3000 });
+    return;
+  }
+  // Use the place the user picked; otherwise the middle of the map if
+  // they're zoomed in on land; otherwise ask them to choose a place.
+  let place = state.picked;
+  if (!place) {
+    const center = map.getCenter();
+    if (map.getZoom() >= CENTER_GUESS_ZOOM && isOnLand(center.lat, center.lng)) {
+      place = { name: formatLatLon(center), latlng: center };
+    }
+  }
+  if (!place) {
+    showToast('First search for your town or tap your area on the map.', { durationMs: 4500 });
+    getElement('search-input', HTMLInputElement).focus();
+    return;
+  }
+  hideInfoCard();
+  showGuide(place.name, place.latlng.lat, place.latlng.lng, pointSeries(fc, place.latlng.lat, place.latlng.lng));
+}
 
 function formatLatLon(latlng: L.LatLng): string {
   const lat = `${Math.abs(latlng.lat).toFixed(2)}°${latlng.lat >= 0 ? 'N' : 'S'}`;

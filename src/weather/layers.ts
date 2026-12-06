@@ -4,7 +4,7 @@
 import type { ForecastField } from './forecast';
 import { HIGH_AT, MEDIUM_AT, RISK_LEVELS } from './risk';
 
-export type LayerId = 'ice' | 'temp' | 'precip' | 'wind';
+export type LayerId = 'ice' | 'snow' | 'depth' | 'temp';
 
 type RGBA = [number, number, number, number]; // alpha 0..1
 
@@ -13,6 +13,9 @@ export interface LayerInfo {
   label: string; // button text
   title: string; // legend title
   field: ForecastField; // which forecast values to color
+  // 'sqrt' stretches the low end of the scale (for snow: 1" and 2" look
+  // different, while 20" and 21" don't need to). Default is 'linear'.
+  scale?: 'linear' | 'sqrt';
   min: number;
   max: number;
   stops: [value: number, color: RGBA][];
@@ -67,48 +70,55 @@ export const LAYERS: Record<LayerId, LayerInfo> = {
       { value: 90, label: '90°' },
     ],
   },
-  precip: {
-    id: 'precip',
-    label: 'Rain & snow',
-    title: 'Rain & snow (inches per hour)',
-    field: 'precipIn',
+  snow: {
+    id: 'snow',
+    label: 'New snow',
+    title: 'New snow from now (inches)',
+    field: 'snowTotalIn',
+    scale: 'sqrt', // spreads out the small amounts most places get
     min: 0,
-    max: 0.3,
+    max: 24,
     stops: [
       [0, [0, 0, 0, 0]],
-      [0.003, hex('#6fb4f0', 0)],
-      [0.006, hex('#6fb4f0', 0.6)],
-      [0.03, hex('#3c78e6', 0.8)],
-      [0.1, hex('#8c50dc', 0.9)],
-      [0.3, hex('#e646b4', 0.95)],
+      [0.05, hex('#a9dcff', 0)],
+      [0.3, hex('#a9dcff', 0.6)],
+      [1, hex('#6cb6f5', 0.75)],
+      [3, hex('#3f7fe8', 0.82)],
+      [6, hex('#6a4fe0', 0.88)],
+      [12, hex('#b54fd0', 0.92)],
+      [24, hex('#f3d9ff', 0.95)],
     ],
     ticks: [
-      { value: 0.01, label: 'Light' },
-      { value: 0.1, label: 'Heavy' },
-      { value: 0.28, label: '0.3"' },
+      { value: 1, label: '1"' },
+      { value: 3, label: '3"' },
+      { value: 6, label: '6"' },
+      { value: 12, label: '12"' },
+      { value: 24, label: '24"' },
     ],
   },
-  wind: {
-    id: 'wind',
-    label: 'Wind',
-    title: 'Wind speed (mph)',
-    field: 'windMph',
+  depth: {
+    id: 'depth',
+    label: 'On ground',
+    title: 'Snow on the ground (inches)',
+    field: 'snowDepthIn',
+    scale: 'sqrt',
     min: 0,
-    max: 60,
+    max: 48,
     stops: [
-      [0, hex('#2d468c', 0.75)],
-      [8, hex('#328caa', 0.8)],
-      [15, hex('#46b478', 0.82)],
-      [25, hex('#dcd250', 0.85)],
-      [35, hex('#f08c3c', 0.88)],
-      [50, hex('#dc3c3c', 0.9)],
-      [60, hex('#962a5a', 0.92)],
+      [0, [0, 0, 0, 0]],
+      [0.2, hex('#dceeff', 0)],
+      [1, hex('#dceeff', 0.5)],
+      [4, hex('#9cc8ff', 0.7)],
+      [10, hex('#5c8cf0', 0.8)],
+      [24, hex('#7a5ce0', 0.88)],
+      [48, hex('#e7dcff', 0.92)],
     ],
     ticks: [
-      { value: 0, label: 'Calm' },
-      { value: 20, label: '20' },
-      { value: 40, label: '40' },
-      { value: 60, label: '60 mph' },
+      { value: 1, label: '1"' },
+      { value: 4, label: '4"' },
+      { value: 12, label: '1 ft' },
+      { value: 24, label: '2 ft' },
+      { value: 48, label: '4 ft' },
     ],
   },
 };
@@ -121,7 +131,7 @@ export const LAYERS: Record<LayerId, LayerInfo> = {
 export function buildColorTable(layer: LayerInfo): Uint8ClampedArray {
   const table = new Uint8ClampedArray(256 * 4);
   for (let i = 0; i < 256; i++) {
-    const value = layer.min + (i / 255) * (layer.max - layer.min);
+    const value = fromPosition(layer, i / 255);
     const [r, g, b, a] = colorAt(layer, value);
     table.set([r, g, b, a * 255], i * 4);
   }
@@ -131,11 +141,29 @@ export function buildColorTable(layer: LayerInfo): Uint8ClampedArray {
 /** CSS gradient matching the color scale, for the legend bar. */
 export function cssGradient(layer: LayerInfo): string {
   const parts = layer.stops.map(([value, [r, g, b, a]]) => {
-    const pct = ((value - layer.min) / (layer.max - layer.min)) * 100;
+    const pct = toPosition(layer, value) * 100;
     // Show faint colors stronger in the legend so they're readable.
     return `rgba(${r},${g},${b},${Math.max(a, 0.25)}) ${pct.toFixed(1)}%`;
   });
   return `linear-gradient(90deg, ${parts.join(', ')})`;
+}
+
+/**
+ * Where a value sits along the color scale, from 0 (min) to 1 (max).
+ * Used for the color table, the legend bar and the legend labels.
+ */
+export function toPosition(layer: LayerInfo, value: number): number {
+  const f = layer.scale === 'sqrt' ? Math.sqrt : (v: number) => v;
+  const t = (f(Math.max(layer.min, value)) - f(layer.min)) / (f(layer.max) - f(layer.min));
+  return Math.min(1, Math.max(0, t));
+}
+
+/** The opposite of toPosition: the value at a spot along the scale. */
+function fromPosition(layer: LayerInfo, t: number): number {
+  if (layer.scale !== 'sqrt') return layer.min + t * (layer.max - layer.min);
+  const lo = Math.sqrt(layer.min);
+  const hi = Math.sqrt(layer.max);
+  return (lo + t * (hi - lo)) ** 2;
 }
 
 function colorAt(layer: LayerInfo, value: number): RGBA {
