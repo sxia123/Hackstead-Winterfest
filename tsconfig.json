@@ -6,6 +6,7 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "resolveJsonModule": true, // lets us import the US map data (.json)
     "types": ["vite/client"], // lets us import .css files
     "strict": true, // catch null/undefined mistakes early
     "noUnusedLocals": true,

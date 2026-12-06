@@ -1,116 +1,310 @@
-// Entry point: sets up the map and the "Check this area" button.
-// Weather and the risk model will be added in their own files under src/.
+// Entry point: builds the map and connects the forecast, map layers and
+// on-screen controls.
+//
+// How it fits together:
+//   weather/forecast.ts  loads hourly forecast for a grid over the lower 48
+//   map/fieldCanvas.ts   paints the chosen layer (ice risk, temperature...)
+//   map/windCanvas.ts    animates wind particles
+//   map/roadsLayer.ts    colors individual roads when zoomed in to a town
+//   ui/*.ts              search, timeline, legend, details card, messages
 
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import './style.css';
+
+import { LOWER_48_BOUNDS, isOnLand } from './geo/usLand';
+import { FieldCanvas } from './map/fieldCanvas';
+import { RoadsLayer } from './map/roadsLayer';
+import { computeView } from './map/view';
+import type { ViewGeometry } from './map/view';
+import { WindCanvas } from './map/windCanvas';
 import { fetchRoads } from './roads';
-import type { BoundingBox, Road } from './roads';
+import { getElement } from './ui/dom';
+import { hideInfoCard, isInfoCardOpen, setupInfoCard, showInfoCard } from './ui/infoCard';
+import { renderLegend } from './ui/legend';
+import { setupSearch } from './ui/search';
+import type { Place } from './ui/search';
+import { Timeline } from './ui/timeline';
+import { hideToast, showToast } from './ui/toast';
+import { loadForecast, pointReport } from './weather/forecast';
+import type { Forecast } from './weather/forecast';
+import { LAYERS } from './weather/layers';
+import type { LayerId } from './weather/layers';
 
-// Starting view: Ithaca, NY (a hilly upstate town) as a placeholder for our
-// demo case study. Change these if we pick a different town.
-const START_CENTER: L.LatLngTuple = [42.443, -76.502];
-const START_ZOOM = 14;
+// Zoom level at which single roads can be shown (about one town on screen).
+const ROAD_ZOOM = 12;
+// Zoom levels where the weather colors are made fainter so streets show.
+const STREET_ZOOM = 10;
+// While playing, redraw at most this often (keeps phones smooth).
+const PLAY_REDRAW_MS = 60;
 
-// Below this zoom level the visible area is bigger than about one town,
-// which would mean too many roads and API calls. We block analysis there.
-export const MIN_ANALYSIS_ZOOM = 13;
+// ---------- Map ----------
 
-const map = L.map('map').setView(START_CENTER, START_ZOOM);
+const bounds = L.latLngBounds(
+  [LOWER_48_BOUNDS.south, LOWER_48_BOUNDS.west],
+  [LOWER_48_BOUNDS.north, LOWER_48_BOUNDS.east]
+);
 
-// OpenStreetMap tiles. The attribution text is required by OSM's terms.
+const map = L.map('map', {
+  zoomControl: false,
+  attributionControl: true,
+  minZoom: 3,
+  maxZoom: 17,
+  zoomSnap: 0.5,
+  maxBounds: bounds.pad(0.4), // stop people scrolling off to the ocean
+  maxBoundsViscosity: 0.9,
+  worldCopyJump: false,
+});
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+map.attributionControl.setPrefix(false);
+
+// Street map underneath. CSS (.basemap) darkens it so the colors pop.
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
+  className: 'basemap',
   attribution:
-    '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · ' +
+    'Weather <a href="https://open-meteo.com/">Open-Meteo</a> · ' +
+    'Borders US Census Bureau',
 }).addTo(map);
 
-// All drawn roads go in one layer group so we can clear them in one call.
-const roadLayer = L.layerGroup().addTo(map);
+// Our own layers get their own "panes" so they stack in the right order:
+// weather colors, then wind, then roads (Leaflet's overlay pane, z 400).
+map.createPane('fieldPane').style.zIndex = '350';
+map.createPane('windPane').style.zIndex = '360';
 
-const zoomMessage = getElement('zoom-message', HTMLDivElement);
-const checkButton = getElement('check-area', HTMLButtonElement);
-const statusLine = getElement('status', HTMLParagraphElement);
+const field = new FieldCanvas(map, 'fieldPane');
+const wind = new WindCanvas(map, 'windPane');
+const roads = new RoadsLayer(map);
 
-// When zoomed out too far: show the message and disable the button.
-function updateZoomState(): void {
-  const tooFar = map.getZoom() < MIN_ANALYSIS_ZOOM;
-  zoomMessage.hidden = !tooFar;
-  checkButton.disabled = tooFar;
+// ---------- State ----------
+
+const state = {
+  forecast: null as Forecast | null,
+  layer: 'ice' as LayerId,
+  hour: 0,
+  view: null as ViewGeometry | null,
+  picked: null as { name: string; latlng: L.LatLng } | null,
+  lastDraw: 0,
+  drawQueued: false,
+};
+
+// Pulsing dot where the user tapped.
+const pickMarker = L.marker([0, 0], {
+  icon: L.divIcon({ className: 'pick-marker', html: '<span></span>', iconSize: [22, 22] }),
+  interactive: false,
+  keyboard: false,
+});
+
+// ---------- Drawing ----------
+
+/** Full redraw for a new map view (after panning or zooming). */
+function redrawView(): void {
+  if (!state.forecast) return;
+  state.view = computeView(map);
+  document.body.classList.toggle('is-street-zoom', map.getZoom() >= STREET_ZOOM);
+  field.draw(state.view, state.forecast, LAYERS[state.layer], state.hour);
+  wind.setView(state.view, state.forecast, state.hour);
+  updateRoadsButton();
 }
-map.on('zoomend', updateZoomState);
-updateZoomState();
 
-checkButton.addEventListener('click', loadRoadsForView);
+/** Redraw for a new hour or layer (same view). Limited while playing. */
+function redrawTime(): void {
+  if (!state.forecast || !state.view) return;
+  const wait = PLAY_REDRAW_MS - (performance.now() - state.lastDraw);
+  if (document.body.classList.contains('is-playing') && wait > 0) {
+    if (!state.drawQueued) {
+      state.drawQueued = true;
+      window.setTimeout(() => {
+        state.drawQueued = false;
+        redrawTime();
+      }, wait);
+    }
+    return;
+  }
+  state.lastDraw = performance.now();
+  field.draw(state.view, state.forecast, LAYERS[state.layer], state.hour);
+  wind.updateWind(state.forecast, state.hour);
+  if (roads.count > 0) roads.recolor(state.forecast, state.hour);
+  refreshInfoCard();
+}
 
-async function loadRoadsForView(): Promise<void> {
+map.on('zoomstart', () => {
+  field.hide();
+  wind.stop();
+});
+map.on('moveend', redrawView);
+map.on('resize', redrawView);
+
+// ---------- Timeline ----------
+
+const timeline = new Timeline((hour) => {
+  state.hour = hour;
+  redrawTime();
+});
+
+// ---------- Layer buttons ----------
+
+const layerButtons = document.querySelectorAll<HTMLButtonElement>('.layer-btn');
+layerButtons.forEach((button) => {
+  button.addEventListener('click', () => {
+    state.layer = button.dataset.layer as LayerId;
+    layerButtons.forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+    renderLegend(LAYERS[state.layer]);
+    redrawTime();
+  });
+});
+renderLegend(LAYERS[state.layer]);
+
+const windToggle = getElement('wind-toggle', HTMLInputElement);
+windToggle.addEventListener('change', () => wind.setEnabled(windToggle.checked));
+
+// ---------- Tapping the map / details card ----------
+
+map.on('click', (event: L.LeafletMouseEvent) => {
+  pickPoint(`${formatLatLon(event.latlng)}`, event.latlng);
+});
+
+function pickPoint(name: string, latlng: L.LatLng): void {
+  if (!isOnLand(latlng.lat, latlng.lng)) {
+    showToast('This map covers land in the lower 48 states for now.', { durationMs: 3500 });
+    return;
+  }
+  state.picked = { name, latlng };
+  pickMarker.setLatLng(latlng).addTo(map);
+  refreshInfoCard();
+}
+
+function refreshInfoCard(): void {
+  const fc = state.forecast;
+  const picked = state.picked;
+  if (!fc || !picked) return;
+  const report = pointReport(fc, state.hour, picked.latlng.lat, picked.latlng.lng);
+  if (report.tempF !== report.tempF) return; // NaN: no data here
+  const when = fc.times[Math.round(state.hour)];
+  showInfoCard(picked.name, report, when, state.hour, map.getZoom() < ROAD_ZOOM);
+}
+
+setupInfoCard(
+  () => {
+    hideInfoCard();
+    pickMarker.remove();
+    state.picked = null;
+  },
+  () => {
+    if (!state.picked) return;
+    // Fly in, then load the roads once the map has settled.
+    map.once('moveend', () => void loadRoads());
+    map.flyTo(state.picked.latlng, 14, { duration: 1.6 });
+  }
+);
+
+function formatLatLon(latlng: L.LatLng): string {
+  const lat = `${Math.abs(latlng.lat).toFixed(2)}°${latlng.lat >= 0 ? 'N' : 'S'}`;
+  const lon = `${Math.abs(latlng.lng).toFixed(2)}°${latlng.lng >= 0 ? 'E' : 'W'}`;
+  return `Near ${lat}, ${lon}`;
+}
+
+// ---------- Search ----------
+
+setupSearch(
+  (place: Place) => {
+    const latlng = L.latLng(place.lat, place.lon);
+    map.flyTo(latlng, 11, { duration: 1.8 });
+    map.once('moveend', () => pickPoint(place.name, latlng));
+  },
+  (message) => showToast(message, { kind: 'error', durationMs: 4000 })
+);
+
+// ---------- Roads (town zoom) ----------
+
+const roadsBtn = getElement('roads-btn', HTMLButtonElement);
+roadsBtn.addEventListener('click', () => void loadRoads());
+
+function updateRoadsButton(): void {
+  const zoom = map.getZoom();
+  if (zoom < ROAD_ZOOM - 1 && roads.count > 0) roads.clear();
+  roadsBtn.hidden = !state.forecast || zoom < ROAD_ZOOM;
+  if (zoom >= ROAD_ZOOM && isInfoCardOpen()) refreshInfoCard();
+}
+
+async function loadRoads(): Promise<void> {
+  const fc = state.forecast;
+  if (!fc) return;
+  if (map.getZoom() < ROAD_ZOOM) {
+    showToast('Zoom in closer to see single roads.', { durationMs: 3000 });
+    return;
+  }
   const b = map.getBounds();
-  const box: BoundingBox = {
-    south: b.getSouth(),
-    west: b.getWest(),
-    north: b.getNorth(),
-    east: b.getEast(),
-  };
-
-  checkButton.disabled = true;
-  statusLine.textContent = 'Loading roads…';
-
+  roadsBtn.hidden = true;
+  showToast('Loading roads…', { kind: 'loading' });
   try {
-    const roads = await fetchRoads(box);
-    drawRoads(roads);
-    const bridges = roads.filter((r) => r.isBridge).length;
-    statusLine.textContent =
-      `${roads.length} road segment${roads.length === 1 ? '' : 's'}, ` +
-      `${bridges} bridge${bridges === 1 ? '' : 's'}`;
+    const found = await fetchRoads({
+      south: b.getSouth(),
+      west: b.getWest(),
+      north: b.getNorth(),
+      east: b.getEast(),
+    });
+    roads.show(found, fc, state.hour);
+    const counts = roads.recolor(fc, state.hour);
+    showToast(
+      `${found.length} roads · ${counts.high} high risk · ${counts.medium} medium`,
+      { durationMs: 4500 }
+    );
   } catch (err) {
     console.error(err);
-    statusLine.textContent =
-      'Could not load roads (the map data server may be busy). Try again in a minute.';
-  } finally {
-    updateZoomState(); // re-enables the button if still zoomed in
-  }
-}
-
-function drawRoads(roads: Road[]): void {
-  roadLayer.clearLayers();
-
-  for (const road of roads) {
-    // Placeholder colors until the risk model exists:
-    // bridges in purple so we can see them, everything else in blue.
-    const line = L.polyline(road.points, {
-      color: road.isBridge ? '#7b1fa2' : '#1565c0',
-      weight: road.isBridge ? 6 : 4,
-      opacity: 0.8,
+    showToast('Could not load roads (the map data server may be busy). Try again in a minute.', {
+      kind: 'error',
+      durationMs: 6000,
     });
-
-    line.bindPopup(
-      `<strong>${escapeHtml(road.name)}</strong><br>` +
-        `Type: ${road.type.replace('_', ' ')}<br>` +
-        `Lanes: ${road.lanes}<br>` +
-        `Bridge: ${road.isBridge ? 'yes' : 'no'}`
-    );
-    line.addTo(roadLayer);
+  } finally {
+    updateRoadsButton();
   }
 }
 
-// Road names come from OpenStreetMap (anyone can edit it), so escape them
-// before putting them into HTML.
-function escapeHtml(text: string): string {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
-}
+// ---------- Welcome / help ----------
 
-// Find an element in index.html by id and check it's the kind we expect.
-// Fails loudly at startup if someone renames an id in the HTML, instead of
-// breaking later with a confusing "cannot read property of null".
-function getElement<T extends HTMLElement>(
-  id: string,
-  kind: { new (): T }
-): T {
-  const el = document.getElementById(id);
-  if (!(el instanceof kind)) {
-    throw new Error(`index.html is missing <${kind.name}> with id="${id}"`);
-  }
-  return el;
+const welcome = getElement('welcome', HTMLDivElement);
+const WELCOME_SEEN_KEY = 'welcome-seen-v1';
+function openWelcome(): void {
+  welcome.hidden = false;
+  getElement('welcome-ok', HTMLButtonElement).focus();
 }
+getElement('welcome-ok', HTMLButtonElement).addEventListener('click', () => {
+  welcome.hidden = true;
+  localStorage.setItem(WELCOME_SEEN_KEY, '1');
+});
+getElement('help-btn', HTMLButtonElement).addEventListener('click', openWelcome);
+if (!localStorage.getItem(WELCOME_SEEN_KEY)) openWelcome();
+
+// ---------- Start ----------
+
+// Leave room for the search bar on top and timeline at the bottom.
+map.fitBounds(bounds, { paddingTopLeft: [10, 70], paddingBottomRight: [10, 150] });
+document.body.classList.add('is-ready'); // triggers the intro animation
+
+async function start(): Promise<void> {
+  showToast('Loading the forecast…', { kind: 'loading' });
+  try {
+    const { forecast, stale } = await loadForecast();
+    state.forecast = forecast;
+    timeline.setTimes(forecast.times);
+    redrawView();
+    if (stale) {
+      const saved = new Date(forecast.fetchedAt).toLocaleString(undefined, {
+        weekday: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+      showToast(`Offline: showing the forecast saved ${saved}.`, { durationMs: 6000 });
+    } else {
+      hideToast();
+    }
+  } catch (err) {
+    console.error(err);
+    showToast('Could not load the forecast. Check your connection and refresh the page.', {
+      kind: 'error',
+    });
+  }
+}
+void start();

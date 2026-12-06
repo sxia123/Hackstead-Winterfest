@@ -2,31 +2,121 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- viewport tag makes the page size itself to the phone screen -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover lets the map reach under the iPhone notch area -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0f16" />
+    <meta name="description" content="See which roads may ice up during a winter storm, hour by hour." />
     <title>Winter Road Ice Planner</title>
   </head>
   <body>
+    <!-- The map fills the whole screen; everything else floats on top. -->
+    <div id="map" aria-label="Map of ice risk"></div>
+
+    <!-- Top: name, search, help -->
     <header class="topbar">
-      <h1>Winter Road Ice Planner</h1>
-      <p class="tagline">Planning tool, not an exact ice forecast</p>
+      <div class="brand" aria-hidden="true">
+        <svg viewBox="0 0 24 24" class="brand__icon"><path d="M12 2v20M4.9 6.5l14.2 11M4.9 17.5l14.2-11M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5M3 9.7l3.7 1.3L5.3 14.6M21 9.7l-3.7 1.3 1.4 3.6M3 14.3l3.7-1.3M21 14.3l-3.7-1.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <div class="search" role="search">
+        <svg viewBox="0 0 24 24" class="search__icon" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <input id="search-input" type="search" placeholder="Search a town or city" autocomplete="off" aria-label="Search a town or city" aria-controls="search-results" />
+        <button id="locate-btn" class="search__locate" type="button" aria-label="Go to my location" title="Go to my location">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="currentColor"/><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+        <ul id="search-results" class="search__results" role="listbox" hidden></ul>
+      </div>
+      <button id="help-btn" class="icon-btn" type="button" aria-label="How to use this map" title="How to use this map">?</button>
     </header>
 
-    <main>
-      <!-- Leaflet draws the map inside this div -->
-      <div id="map"></div>
 
-      <!-- Shown when the user zooms out too far to analyze an area -->
-      <div id="zoom-message" class="notice" hidden>
-        Zoom in to about one town to check road ice risk.
-      </div>
+    <!-- Appears when zoomed in to a town -->
+    <button id="roads-btn" class="pill-btn" type="button" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3L5 21M16 3l3 18M12 4v3M12 10.5v3M12 17v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span>Show roads here</span>
+    </button>
 
-      <!-- Bottom bar: big thumb-friendly button plus a status line -->
-      <div class="action-bar">
-        <button id="check-area" type="button">Check this area</button>
-        <p id="status" role="status"></p>
+    <!-- Short messages: loading, errors, road counts -->
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <!-- Details for a tapped spot -->
+    <section id="info-card" class="info-card" aria-live="polite" hidden>
+      <button id="info-close" class="info-card__close" type="button" aria-label="Close details">×</button>
+      <div class="info-card__place" id="info-place"></div>
+      <div class="info-card__time" id="info-time"></div>
+      <div class="risk-badge" id="info-badge"></div>
+      <p class="info-card__advice" id="info-advice"></p>
+      <dl class="info-card__stats">
+        <div><dt>Air temperature</dt><dd id="info-temp"></dd></div>
+        <div><dt>Rain &amp; snow, last 3 h</dt><dd id="info-precip"></dd></div>
+        <div><dt>Wind</dt><dd id="info-wind"></dd></div>
+      </dl>
+      <button id="info-roads" class="primary-btn" type="button">See roads here</button>
+      <p class="fineprint">Planning estimate from forecast data, not an exact ice forecast. Always follow official warnings.</p>
+    </section>
+
+    <!-- Bottom: layer picker, color legend and timeline -->
+    <div class="bottom">
+      <!-- Layer picker: right side on computers, a row of chips on phones -->
+      <nav class="layers" aria-label="What the colors show">
+        <button class="layer-btn" type="button" data-layer="ice" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c3.5 4.3 6 7.8 6 11a6 6 0 0 1-12 0c0-3.2 2.5-6.7 6-11z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 14.5l2 2 4-4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Ice risk</span>
+        </button>
+        <button class="layer-btn" type="button" data-layer="temp" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a2 2 0 0 1 4 0v9.3a4.5 4.5 0 1 1-4 0z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9v7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <span>Temperature</span>
+        </button>
+        <button class="layer-btn" type="button" data-layer="precip" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 15a4.5 4.5 0 0 1 .6-9A5.5 5.5 0 0 1 18 7.5a3.8 3.8 0 0 1 0 7.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 18l-1 2.5M12.5 18l-1 2.5M17 18l-1 2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Rain &amp; snow</span>
+        </button>
+        <button class="layer-btn" type="button" data-layer="wind" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5h11a3 3 0 1 0-3-3M3 12.5h16a3 3 0 1 1-3 3M3 16.5h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Wind</span>
+        </button>
+        <label class="toggle" title="Show moving wind lines">
+          <input id="wind-toggle" type="checkbox" checked />
+          <span class="toggle__track" aria-hidden="true"><span class="toggle__thumb"></span></span>
+          <span class="toggle__label">Wind motion</span>
+        </label>
+      </nav>
+
+      <div class="legend" id="legend" aria-live="polite">
+        <div class="legend__title" id="legend-title"></div>
+        <div class="legend__bar" id="legend-bar"></div>
+        <div class="legend__ticks" id="legend-ticks"></div>
       </div>
-    </main>
+      <div class="timeline">
+        <button id="play-btn" class="play-btn" type="button" aria-label="Play forecast">
+          <svg class="play-btn__play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>
+          <svg class="play-btn__pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 5.5h3v13h-3zM13.5 5.5h3v13h-3z" fill="currentColor"/></svg>
+        </button>
+        <div class="timeline__main">
+          <div class="timeline__label">
+            <strong id="time-label">Loading…</strong>
+            <span id="time-sub"></span>
+          </div>
+          <div class="timeline__track">
+            <div class="timeline__days" id="time-days" aria-hidden="true"></div>
+            <input id="time-slider" type="range" min="0" max="47" step="0.01" value="0" aria-label="Forecast time" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- First-visit help -->
+    <div id="welcome" class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title" hidden>
+      <div class="welcome__card">
+        <h2 id="welcome-title">See where roads may ice up</h2>
+        <ul class="welcome__steps">
+          <li><span class="dot dot--high"></span><span>Colors show the chance of icy roads over the next 2 days. <strong>Red means icy roads are likely.</strong></span></li>
+          <li><span class="welcome__icon">▶</span><span>Press play to watch the storm move, or drag the timeline at the bottom.</span></li>
+          <li><span class="welcome__icon">☝︎</span><span>Tap anywhere for details. Zoom in to a town to see each road.</span></li>
+        </ul>
+        <p class="fineprint">This is a planning tool, not an exact ice forecast. Always follow official warnings. Covers the lower 48 states for now.</p>
+        <button id="welcome-ok" class="primary-btn" type="button">Got it</button>
+      </div>
+    </div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>
