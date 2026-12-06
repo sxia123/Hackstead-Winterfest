@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- viewport tag makes the page size itself to the phone screen -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Winter Road Ice Planner</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <h1>Winter Road Ice Planner</h1>
+      <p class="tagline">Planning tool, not an exact ice forecast</p>
+    </header>
+
+    <main>
+      <!-- Leaflet draws the map inside this div -->
+      <div id="map"></div>
+
+      <!-- Shown when the user zooms out too far to analyze an area -->
+      <div id="zoom-message" class="notice" hidden>
+        Zoom in to about one town to check road ice risk.
+      </div>
+
+      <!-- Bottom bar: big thumb-friendly button plus a status line -->
+      <div class="action-bar">
+        <button id="check-area" type="button">Check this area</button>
+        <p id="status" role="status"></p>
+      </div>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
