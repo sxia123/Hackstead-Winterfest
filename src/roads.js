@@ -13,6 +13,10 @@ const OVERPASS_SERVERS = [
 // If every server fails, wait this long and go through the list once more.
 const RETRY_DELAY_MS = 4000;
 
+// Give up on a server that hasn't answered in this long. Without a limit,
+// an overloaded server can leave the page stuck on "Loading roads…" forever.
+const SERVER_TIMEOUT_MS = 20000;
+
 // Road types we care about: the ones a salt truck would treat.
 // We skip footpaths, cycleways, driveways/parking aisles ("service"), etc.
 // "_link" roads are on/off ramps, which ice up like bridges do, so keep them.
@@ -96,6 +100,7 @@ async function queryOneServer(url, query) {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: 'data=' + encodeURIComponent(query),
+    signal: AbortSignal.timeout(SERVER_TIMEOUT_MS),
   });
 
   // 429 = too many requests from us, 502/504 = server overloaded.

@@ -58,7 +58,9 @@ async function loadRoadsForView() {
     const roads = await fetchRoads(box);
     drawRoads(roads);
     const bridges = roads.filter((r) => r.isBridge).length;
-    statusLine.textContent = `${roads.length} road segments, ${bridges} bridges`;
+    statusLine.textContent =
+      `${roads.length} road segment${roads.length === 1 ? '' : 's'}, ` +
+      `${bridges} bridge${bridges === 1 ? '' : 's'}`;
   } catch (err) {
     console.error(err);
     statusLine.textContent =
