@@ -20,6 +20,8 @@ import { computeView } from './map/view';
 import type { ViewGeometry } from './map/view';
 import { SnowCanvas } from './map/snowCanvas';
 import { fetchRoads } from './roads';
+import { fetchAlerts } from './guidance/alerts';
+import { setAlertIndicator, setupAlertIndicator } from './ui/alertIndicator';
 import { getElement } from './ui/dom';
 import { hideGuide, isGuideOpen, setupGuide, showGuide } from './ui/guide';
 import { hideInfoCard, isInfoCardOpen, setupInfoCard, showInfoCard } from './ui/infoCard';
@@ -174,6 +176,7 @@ function pickPoint(name: string, latlng: L.LatLng): void {
   }
   state.picked = { name, latlng };
   pickMarker.setLatLng(latlng).addTo(map);
+  void checkAlerts(latlng);
   if (isGuideOpen()) openGuide(); // guide follows the newly picked place
   else refreshInfoCard();
 }
@@ -193,6 +196,8 @@ setupInfoCard(
     hideInfoCard();
     pickMarker.remove();
     state.picked = null;
+    alertCheck++; // ignore an alert answer that is still on its way
+    setAlertIndicator(null);
   },
   () => {
     if (!state.picked) return;
@@ -205,10 +210,32 @@ setupInfoCard(
 
 // ---------- "What should I do?" guide ----------
 
-setupGuide(() => {
-  hideGuide();
-  getElement('guide-btn', HTMLButtonElement).focus({ preventScroll: true });
-});
+setupGuide(
+  () => {
+    hideGuide();
+    getElement('guide-btn', HTMLButtonElement).focus({ preventScroll: true });
+  },
+  (alerts) => setAlertIndicator(alerts)
+);
+setupAlertIndicator(() => openGuide());
+
+// ---------- Official alerts for the picked place ----------
+
+// Counts checks, so a slow answer for an old place can't overwrite a newer one.
+let alertCheck = 0;
+
+/** Ask the National Weather Service for alerts here and show the "!" if any. */
+async function checkAlerts(latlng: L.LatLng): Promise<void> {
+  const id = ++alertCheck;
+  setAlertIndicator(null);
+  try {
+    const alerts = await fetchAlerts(latlng.lat, latlng.lng);
+    if (id === alertCheck) setAlertIndicator(alerts);
+  } catch (err) {
+    // No indicator if NWS can't be reached; the guide explains the problem.
+    console.error(err);
+  }
+}
 getElement('guide-btn', HTMLButtonElement).addEventListener('click', () => openGuide());
 
 // Zoom level from which the map center is a good guess for "here".

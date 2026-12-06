@@ -43,6 +43,15 @@
       <button id="info-close" class="info-card__close" type="button" aria-label="Close details">×</button>
       <div class="info-card__place" id="info-place"></div>
       <div class="info-card__time" id="info-time"></div>
+      <!-- Shown when the National Weather Service has an active alert here -->
+      <button id="info-alert" class="alert-strip" type="button" hidden>
+        <span class="alert-strip__icon" aria-hidden="true">!</span>
+        <span class="alert-strip__text">
+          <strong id="info-alert-event"></strong>
+          <span id="info-alert-action"></span>
+        </span>
+        <span class="alert-strip__go">What to do ›</span>
+      </button>
       <div class="risk-badge" id="info-badge"></div>
       <p class="info-card__advice" id="info-advice"></p>
       <dl class="info-card__stats">
@@ -64,6 +73,8 @@
       <button id="guide-btn" class="guide-btn" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l7.5 3v6c0 4.6-3.2 8.3-7.5 10-4.3-1.7-7.5-5.4-7.5-10v-6z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M8.5 12l2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span>What should I do?</span>
+        <!-- Red "!" when an official alert is active for the chosen place -->
+        <span class="guide-btn__alert" id="guide-btn-alert" hidden>!</span>
       </button>
       <!-- Layer picker: right side on computers, a row of chips on phones -->
       <nav class="layers" aria-label="What the colors show">
@@ -137,8 +148,16 @@
         </div>
 
         <div id="guide-alerts" class="guide__alerts" aria-live="polite"></div>
+        <p class="tier-key">
+          <span class="tier tier--watch">Watch</span> get ready
+          <span class="tier tier--advisory">Advisory</span> use caution
+          <span class="tier tier--warning">Warning</span> take action now
+        </p>
 
-        <h3 class="guide__section-title">Your checklist</h3>
+        <h3 class="guide__section-title">I need help with…</h3>
+        <div id="guide-help" class="help-list"></div>
+
+        <h3 class="guide__section-title" id="guide-checklist-title">Your checklist</h3>
         <div class="segmented" id="guide-phases" role="tablist" aria-label="Storm stage"></div>
         <div class="segmented segmented--small" id="guide-audiences" role="tablist" aria-label="Who is this for"></div>
         <p class="guide__note" id="guide-tips-note"></p>

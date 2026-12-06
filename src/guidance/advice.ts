@@ -55,6 +55,15 @@ export const SOURCES = {
   osha: { name: 'OSHA: Cold Stress Guide', url: 'https://www.osha.gov/emergency-preparedness/guides/cold-stress' },
   fhwa: { name: 'FHWA: Anti-Icing Manual of Practice', url: 'https://www.fhwa.dot.gov/reports/mopeap/mop0296a.htm' },
   info211: { name: '211: Local help', url: 'https://www.211.org' },
+  nwsAlerts: { name: 'National Weather Service: Watch, Warning, Advisory', url: 'https://www.weather.gov/lwx/warningsdefined' },
+  cpscCO: {
+    name: 'U.S. Consumer Product Safety Commission: Carbon Monoxide',
+    url: 'https://www.cpsc.gov/Safety-Education/Safety-Education-Centers/Carbon-Monoxide-Information-Center/Carbon-Monoxide-Questions-and-Answers',
+  },
+  michiganPolice: {
+    name: 'Michigan State Police: Winter Driving Emergencies',
+    url: 'https://www.michigan.gov/msp/divisions/ohsp/safety-programs/winter-driving/know-how-to-handle-winter-driving-emergencies',
+  },
 } as const;
 
 export type SourceId = keyof typeof SOURCES;

@@ -784,6 +784,81 @@ button {
 .guide-btn:active {
   transform: scale(0.96);
 }
+/* Red "!" bubble when an official alert is active */
+.guide-btn {
+  position: relative;
+}
+.guide-btn__alert {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--risk-high);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 900;
+  box-shadow: 0 0 0 2px #fff;
+  animation: alert-pulse 1.6s ease-in-out infinite;
+}
+.guide-btn[data-alert='watch'] .guide-btn__alert { background: #f08a3c; }
+.guide-btn[data-alert='advisory'] .guide-btn__alert { background: var(--risk-medium); color: #06121f; }
+.guide-btn[data-alert='other'] .guide-btn__alert { background: var(--accent-strong); }
+@keyframes alert-pulse {
+  50% { transform: scale(1.15); }
+}
+
+/* Alert strip at the top of the details card */
+.alert-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(229, 72, 77, 0.6);
+  border-radius: 14px;
+  background: rgba(229, 72, 77, 0.18);
+  text-align: left;
+}
+.alert-strip[data-tier='watch'] { border-color: rgba(240, 138, 60, 0.6); background: rgba(240, 138, 60, 0.16); }
+.alert-strip[data-tier='advisory'] { border-color: rgba(242, 177, 52, 0.6); background: rgba(242, 177, 52, 0.14); }
+.alert-strip[data-tier='other'] { border-color: rgba(124, 196, 255, 0.5); background: rgba(124, 196, 255, 0.12); }
+.alert-strip__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--risk-high);
+  color: #fff;
+  font-weight: 900;
+}
+.alert-strip[data-tier='watch'] .alert-strip__icon { background: #f08a3c; }
+.alert-strip[data-tier='advisory'] .alert-strip__icon { background: var(--risk-medium); color: #06121f; }
+.alert-strip[data-tier='other'] .alert-strip__icon { background: var(--accent-strong); }
+.alert-strip__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.alert-strip__text strong {
+  font-size: 16px;
+  color: var(--text);
+}
+.alert-strip__go {
+  margin-left: auto;
+  flex: none;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
 
 /* ---------- Guide panel (phone: tall bottom sheet) ---------- */
 
@@ -934,9 +1009,117 @@ button {
   border-left: 4px solid #7cc4ff;
   background: rgba(255, 255, 255, 0.04);
 }
-.alert--extreme,
-.alert--severe { border-left-color: var(--risk-high); }
-.alert--moderate { border-left-color: var(--risk-medium); }
+.alert--warning { border-left-color: var(--risk-high); }
+.alert--watch { border-left-color: #f08a3c; }
+.alert--advisory { border-left-color: var(--risk-medium); }
+.alert .tier {
+  margin-bottom: 4px;
+}
+.alert__meaning {
+  color: var(--muted);
+}
+
+/* Alert level chips: Warning (red), Watch (orange), Advisory (yellow) */
+.tier {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #06121f;
+  background: #7cc4ff;
+}
+.tier--warning { background: var(--risk-high); color: #fff; }
+.tier--watch { background: #f08a3c; }
+.tier--advisory { background: var(--risk-medium); }
+.tier-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 2px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.tier-key .tier:not(:first-child) {
+  margin-left: 8px;
+}
+
+/* "I need help with..." cards (open and close on tap) */
+.help-list {
+  display: grid;
+  gap: 8px;
+}
+.help-card {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--panel-border);
+}
+.help-card summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0 14px;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.help-card summary::-webkit-details-marker {
+  display: none;
+}
+.help-card summary::after {
+  content: '›';
+  margin-left: auto;
+  font-size: 22px;
+  color: var(--muted);
+  transition: transform 0.2s var(--ease);
+}
+.help-card[open] summary::after {
+  transform: rotate(90deg);
+}
+.help-card__icon {
+  font-size: 22px;
+}
+.help-card__steps {
+  margin: 0;
+  padding: 0 16px 4px 34px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.help-card__steps li {
+  margin-bottom: 8px;
+}
+.help-card__steps .tip-source {
+  margin: 0;
+}
+.help-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 14px 14px;
+}
+.help-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid rgba(124, 196, 255, 0.4);
+  border-radius: 12px;
+  background: rgba(124, 196, 255, 0.1);
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.help-action--urgent {
+  border-color: rgba(229, 72, 77, 0.6);
+  background: rgba(229, 72, 77, 0.2);
+  color: #fff;
+}
 .alert strong {
   display: block;
   font-size: 16px;

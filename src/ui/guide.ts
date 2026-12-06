@@ -2,16 +2,18 @@
 //   1. the situation in plain words (from guidance/conditions.ts)
 //   2. a small 48-hour chart of snow, freezing rain and temperature
 //   3. official NWS alerts (guidance/alerts.ts)
-//   4. a checklist for before / during / after the storm, for families,
+//   4. "I need help with..." cards for common emergencies (guidance/help.ts)
+//   5. a checklist for before / during / after the storm, for families,
 //      neighbors and road crews (guidance/advice.ts). Ticked boxes are
 //      remembered on this device.
-//   5. emergency numbers
+//   6. emergency numbers
 // Bottom sheet on phones, side panel on computers.
 
-import { fetchAlerts, nwsPageUrl } from '../guidance/alerts';
+import { TIER_INFO, fetchAlerts, nwsPageUrl } from '../guidance/alerts';
 import type { Alert } from '../guidance/alerts';
 import { AUDIENCES, PHASES, SOURCES, tipsFor } from '../guidance/advice';
 import type { Audience, Phase, SourceId } from '../guidance/advice';
+import { HELP_TOPICS } from '../guidance/help';
 import { SEVERITY_LABEL, analyze } from '../guidance/conditions';
 import type { Situation } from '../guidance/conditions';
 import type { PointSeries } from '../weather/forecast';
@@ -30,6 +32,8 @@ const tipsEl = getElement('guide-tips', HTMLUListElement);
 const tipsNoteEl = getElement('guide-tips-note', HTMLParagraphElement);
 const sourcesEl = getElement('guide-sources', HTMLParagraphElement);
 const scrollEl = getElement('guide-scroll', HTMLDivElement);
+const helpEl = getElement('guide-help', HTMLDivElement);
+const checklistTitle = getElement('guide-checklist-title', HTMLHeadingElement);
 
 const CHECKED_KEY = 'guide-checked-v1';
 const AUDIENCE_KEY = 'guide-audience-v1';
@@ -40,9 +44,17 @@ const state = {
   audience: (localStorage.getItem(AUDIENCE_KEY) as Audience | null) ?? 'me',
   checked: loadChecked(),
   alertsRequest: 0, // ignore answers for a place we've moved away from
+  onAlerts: (_alerts: Alert[] | null) => {},
 };
 
-export function setupGuide(onClose: () => void): void {
+/**
+ * onClose: the close button or Escape was pressed.
+ * onAlerts: called with the place's NWS alerts once they load (or null if
+ * they couldn't be loaded), so the map can show its alert indicator.
+ */
+export function setupGuide(onClose: () => void, onAlerts: (alerts: Alert[] | null) => void): void {
+  state.onAlerts = onAlerts;
+  renderHelp();
   getElement('guide-close', HTMLButtonElement).addEventListener('click', onClose);
   panel.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') onClose();
@@ -88,6 +100,69 @@ export function showGuide(name: string, lat: number, lon: number, series: PointS
     scrollEl.scrollTop = 0;
     getElement('guide-close', HTMLButtonElement).focus({ preventScroll: true });
   }
+}
+
+// ---------- "I need help with..." cards ----------
+
+/** Built once: the same cards for every place. Uses <details> so they open and close without extra code. */
+function renderHelp(): void {
+  helpEl.replaceChildren(
+    ...HELP_TOPICS.map((topic) => {
+      const details = document.createElement('details');
+      details.className = 'help-card';
+      const summary = document.createElement('summary');
+      const icon = document.createElement('span');
+      icon.className = 'help-card__icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = topic.icon;
+      const title = document.createElement('span');
+      title.textContent = topic.title;
+      summary.append(icon, title);
+
+      const steps = document.createElement('ol');
+      steps.className = 'help-card__steps';
+      for (const step of topic.steps) {
+        const li = document.createElement('li');
+        li.append(step.text);
+        if (step.source) {
+          const src = link(SOURCES[step.source].name.split(':')[0], SOURCES[step.source].url);
+          src.className = 'tip-source';
+          li.append(document.createElement('br'), src);
+        }
+        steps.append(li);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'help-card__actions';
+      for (const action of topic.actions) {
+        const a = document.createElement('a');
+        a.className = action.urgent ? 'help-action help-action--urgent' : 'help-action';
+        a.href = action.href;
+        a.textContent = action.label;
+        if (!action.href.startsWith('tel:')) {
+          a.target = '_blank';
+          a.rel = 'noopener';
+        }
+        actions.append(a);
+      }
+      if (topic.linkToChecklist) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'help-action';
+        b.textContent = 'Open the Get ready checklist';
+        b.addEventListener('click', () => {
+          state.phase = 'prepare';
+          renderTabs();
+          renderTips();
+          checklistTitle.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        actions.append(b);
+      }
+      details.append(summary, steps);
+      if (actions.childElementCount) details.append(actions);
+      return details;
+    })
+  );
 }
 
 // ---------- Tabs and checklist ----------
@@ -215,6 +290,7 @@ async function loadAlerts(lat: number, lon: number): Promise<void> {
   } catch (err) {
     console.error(err);
     if (request !== state.alertsRequest) return;
+    state.onAlerts(null);
     alertsEl.className = 'guide__alerts';
     alertsEl.replaceChildren(
       'Could not reach the National Weather Service. ',
@@ -223,6 +299,7 @@ async function loadAlerts(lat: number, lon: number): Promise<void> {
     return;
   }
   if (request !== state.alertsRequest) return;
+  state.onAlerts(alerts);
 
   if (alerts.length === 0) {
     alertsEl.className = 'guide__alerts is-clear';
@@ -238,13 +315,19 @@ async function loadAlerts(lat: number, lon: number): Promise<void> {
     heading,
     ...alerts.slice(0, 3).map((alert) => {
       const box = document.createElement('div');
-      box.className = `alert alert--${alert.severity.toLowerCase()}`;
+      box.className = `alert alert--${alert.tier}`;
+      const tier = document.createElement('span');
+      tier.className = `tier tier--${alert.tier}`;
+      tier.textContent = TIER_INFO[alert.tier].action;
       const title = document.createElement('strong');
       title.textContent = alert.event;
+      const meaning = document.createElement('p');
+      meaning.className = 'alert__meaning';
+      meaning.textContent = TIER_INFO[alert.tier].meaning;
       const until = document.createElement('span');
       until.className = 'alert__until';
       until.textContent = alert.ends ? `Until ${formatHour(alert.ends)}` : '';
-      box.append(title, until);
+      box.append(tier, title, until, meaning);
       if (alert.instruction) {
         const p = document.createElement('p');
         p.textContent = shorten(alert.instruction, 260);
