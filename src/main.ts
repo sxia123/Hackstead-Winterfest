@@ -99,6 +99,7 @@ const state = {
   drawQueued: false,
   saltMethod: 'prewet' as SaltMethod,
   stateOverride: null as string | null,
+  loadingRoads: false,
 };
 
 // Pulsing dot where the user tapped.
@@ -288,6 +289,7 @@ setupSaltCalculator({
     recalculateRoads();
   },
   onFocusRoad: (roadId) => roads.focusRoad(roadId),
+  onRefresh: () => void loadRoads(),
   onClose: () => {
     updateRoadsButton();
   },
@@ -308,26 +310,28 @@ function updateRoadsButton(): void {
     roads.clear();
     hideSaltCalculator();
   }
-  roadsBtn.hidden = !state.forecast || zoom < ROAD_ZOOM;
+  roadsBtn.hidden = !state.forecast || zoom < ROAD_ZOOM || state.loadingRoads || isSaltCalculatorOpen();
   if (roadsBtnLabel) {
-    roadsBtnLabel.textContent = roads.count > 0 ? 'Update roads & calculator' : 'Show roads & Ice Calculator';
+    roadsBtnLabel.textContent =
+      roads.count > 0 ? 'Show Ice Calculator' : 'Show roads & Ice Calculator';
   }
   if (zoom >= ROAD_ZOOM && isInfoCardOpen()) refreshInfoCard();
 }
 
 async function loadRoads(): Promise<void> {
   const fc = state.forecast;
-  if (!fc) return;
+  if (!fc || state.loadingRoads) return;
   if (map.getZoom() < ROAD_ZOOM) {
     showToast('Zoom in closer to see single roads.', { durationMs: 3000 });
     return;
   }
   const b = map.getBounds();
   const center = map.getCenter();
+  state.loadingRoads = true;
   roadsBtn.hidden = true;
   showToast('Loading roads & elevation…', { kind: 'loading' });
   try {
-    const found = await fetchRoads({
+    const { roads: found, clamped } = await fetchRoads({
       south: b.getSouth(),
       west: b.getWest(),
       north: b.getNorth(),
@@ -340,17 +344,19 @@ async function loadRoads(): Promise<void> {
       stateOverride: state.stateOverride,
     });
     showSaltCalculator(summary, state.stateOverride);
+    const scopeNote = clamped ? ' (area capped near center)' : '';
     showToast(
-      `${summary.roadsCount} roads · ${summary.counts.high} high risk · ${summary.counts.medium} medium`,
+      `${summary.roadsCount} roads · ${summary.counts.high} high risk · ${summary.counts.medium} medium${scopeNote}`,
       { durationMs: 4500 }
     );
   } catch (err) {
     console.error(err);
-    showToast('Could not load roads (the map data server may be busy). Try again in a minute.', {
+    showToast('Could not load roads (Overpass map servers are busy). Try again in a moment.', {
       kind: 'error',
       durationMs: 6000,
     });
   } finally {
+    state.loadingRoads = false;
     updateRoadsButton();
   }
 }

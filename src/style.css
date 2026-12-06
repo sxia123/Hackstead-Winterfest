@@ -170,7 +170,7 @@ button {
   top: calc(10px + var(--safe-top));
   left: 10px;
   right: 10px;
-  z-index: 1000;
+  z-index: 1020;
   display: flex;
   gap: 8px;
   align-items: flex-start;
@@ -1406,15 +1406,21 @@ button {
   margin: 0;
   padding: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-height: 0;
 }
+.salt-calc__list li {
+  min-width: 0;
+}
 .salt-road-btn {
   width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 9px 10px;
   border-radius: 12px;
   border: 1px solid transparent;
@@ -1457,6 +1463,7 @@ button {
   flex-direction: column;
   align-items: flex-end;
   font-size: 13px;
+  white-space: nowrap;
 }
 .salt-road-btn__rate span {
   font-size: 11px;
@@ -1719,7 +1726,7 @@ button {
     right: 164px;
     top: 16px;
     bottom: auto;
-    width: 390px;
+    width: 410px;
     max-height: calc(100vh - 144px);
     padding: 16px;
     border-radius: var(--radius);

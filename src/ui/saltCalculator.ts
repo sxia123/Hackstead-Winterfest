@@ -18,6 +18,7 @@ const panel = getElement('salt-calc', HTMLElement);
 const bodyEl = getElement('salt-calc-body', HTMLDivElement);
 const stateSelect = getElement('salt-state-select', HTMLSelectElement);
 const agencyEl = getElement('salt-agency', HTMLSpanElement);
+const refreshBtn = getElement('salt-refresh-btn', HTMLButtonElement);
 const toggleBtn = getElement('salt-toggle-btn', HTMLButtonElement);
 const closeBtn = getElement('salt-close-btn', HTMLButtonElement);
 const totalTonsEl = getElement('salt-total-tons', HTMLElement);
@@ -36,6 +37,7 @@ export interface SaltCalculatorCallbacks {
   onMethodChange: (method: SaltMethod) => void;
   onStateChange: (stateCode: string | null) => void;
   onFocusRoad: (roadId: number) => void;
+  onRefresh: () => void;
   onClose: () => void;
 }
 
@@ -74,6 +76,8 @@ export function setupSaltCalculator(callbacks: SaltCalculatorCallbacks): void {
       if (lastSummary) renderRoadList(lastSummary);
     });
   });
+
+  refreshBtn.addEventListener('click', () => callbacks.onRefresh());
 
   toggleBtn.addEventListener('click', () => {
     const collapsed = panel.classList.toggle('is-collapsed');
