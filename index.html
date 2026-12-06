@@ -35,6 +35,59 @@
       <span>Show roads here</span>
     </button>
 
+    <!-- Ice & Salt Calculator: only rendered when zoomed in to a town and roads are loaded -->
+    <section id="salt-calc" class="salt-calc" aria-label="Road Ice and Salt Calculator" hidden>
+      <div class="salt-calc__head">
+        <div>
+          <div class="salt-calc__eyebrow">Ice &amp; Salt Calculator</div>
+          <div class="salt-calc__state-row">
+            <label class="sr-only" for="salt-state-select">State DOT procedure</label>
+            <select id="salt-state-select" class="salt-calc__select" title="Choose state DOT salting procedure"></select>
+            <span id="salt-agency" class="salt-calc__agency"></span>
+          </div>
+        </div>
+        <div class="salt-calc__head-actions">
+          <button id="salt-toggle-btn" class="salt-calc__icon-btn" type="button" aria-expanded="true" aria-label="Collapse calculator" title="Collapse or expand">▾</button>
+          <button id="salt-close-btn" class="salt-calc__icon-btn" type="button" aria-label="Close calculator" title="Close">×</button>
+        </div>
+      </div>
+
+      <div id="salt-calc-body" class="salt-calc__body">
+        <div class="salt-calc__totals">
+          <div class="salt-calc__total-main">
+            <span class="salt-calc__total-label">Area salt estimate</span>
+            <strong id="salt-total-tons" class="salt-calc__total-value"></strong>
+            <span id="salt-total-sub" class="salt-calc__total-sub"></span>
+          </div>
+          <div class="salt-calc__method" role="group" aria-label="Salt treatment method">
+            <button type="button" class="salt-method-btn" data-method="prewet" aria-pressed="true">Pre-wetted</button>
+            <button type="button" class="salt-method-btn" data-method="dry" aria-pressed="false">Dry salt</button>
+          </div>
+        </div>
+
+        <div id="salt-risk-counts" class="salt-calc__counts"></div>
+
+        <details class="salt-calc__procedure">
+          <summary>State DOT salting procedure</summary>
+          <dl class="salt-calc__proc-list">
+            <div><dt>Brine / pre-treat</dt><dd id="proc-brine"></dd></div>
+            <div><dt>Cold weather</dt><dd id="proc-cold"></dd></div>
+            <div><dt>Priority order</dt><dd id="proc-priority"></dd></div>
+          </dl>
+          <p class="fineprint" id="proc-source"></p>
+        </details>
+
+        <div class="salt-calc__filters" role="tablist" aria-label="Filter roads">
+          <button type="button" class="salt-filter-btn" data-filter="all" aria-selected="true">All</button>
+          <button type="button" class="salt-filter-btn" data-filter="treat" aria-selected="false">Needs salt</button>
+          <button type="button" class="salt-filter-btn" data-filter="high" aria-selected="false">High risk</button>
+          <button type="button" class="salt-filter-btn" data-filter="hazard" aria-selected="false">Bridges &amp; hills</button>
+        </div>
+
+        <ul id="salt-road-list" class="salt-calc__list"></ul>
+      </div>
+    </section>
+
     <!-- Short messages: loading, errors, road counts -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 

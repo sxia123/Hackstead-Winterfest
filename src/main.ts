@@ -30,8 +30,16 @@ import { Timeline } from './ui/timeline';
 import { hideToast, showToast } from './ui/toast';
 import { loadForecast, pointReport, pointSeries } from './weather/forecast';
 import type { Forecast } from './weather/forecast';
+import { fetchRoadElevations } from './weather/elevation';
 import { LAYERS } from './weather/layers';
 import type { LayerId } from './weather/layers';
+import type { SaltMethod } from './weather/saltCharts';
+import {
+  hideSaltCalculator,
+  isSaltCalculatorOpen,
+  setupSaltCalculator,
+  showSaltCalculator,
+} from './ui/saltCalculator';
 
 // Zoom level at which single roads can be shown (about one town on screen).
 const ROAD_ZOOM = 12;
@@ -89,6 +97,8 @@ const state = {
   picked: null as { name: string; latlng: L.LatLng } | null,
   lastDraw: 0,
   drawQueued: false,
+  saltMethod: 'prewet' as SaltMethod,
+  stateOverride: null as string | null,
 };
 
 // Pulsing dot where the user tapped.
@@ -127,7 +137,13 @@ function redrawTime(): void {
   state.lastDraw = performance.now();
   field.draw(state.view, state.forecast, LAYERS[state.layer], state.hour);
   snow.updateSnow(state.forecast, state.hour);
-  if (roads.count > 0) roads.recolor(state.forecast, state.hour);
+  if (roads.count > 0) {
+    const summary = roads.recalculate(state.forecast, state.hour, {
+      method: state.saltMethod,
+      stateOverride: state.stateOverride,
+    });
+    if (isSaltCalculatorOpen()) showSaltCalculator(summary, state.stateOverride);
+  }
   refreshInfoCard();
 }
 
@@ -235,6 +251,7 @@ function openGuide(): void {
     return;
   }
   hideInfoCard();
+  if (window.innerWidth < 760) hideSaltCalculator();
   showGuide(place.name, place.latlng.lat, place.latlng.lng, pointSeries(fc, place.latlng.lat, place.latlng.lng));
 }
 
@@ -255,15 +272,46 @@ setupSearch(
   (message) => showToast(message, { kind: 'error', durationMs: 4000 })
 );
 
-// ---------- Roads (town zoom) ----------
+// ---------- Roads & Ice Calculator (town zoom only) ----------
 
 const roadsBtn = getElement('roads-btn', HTMLButtonElement);
+const roadsBtnLabel = roadsBtn.querySelector('span');
 roadsBtn.addEventListener('click', () => void loadRoads());
+
+setupSaltCalculator({
+  onMethodChange: (method) => {
+    state.saltMethod = method;
+    recalculateRoads();
+  },
+  onStateChange: (code) => {
+    state.stateOverride = code;
+    recalculateRoads();
+  },
+  onFocusRoad: (roadId) => roads.focusRoad(roadId),
+  onClose: () => {
+    updateRoadsButton();
+  },
+});
+
+function recalculateRoads(): void {
+  if (!state.forecast || roads.count === 0) return;
+  const summary = roads.recalculate(state.forecast, state.hour, {
+    method: state.saltMethod,
+    stateOverride: state.stateOverride,
+  });
+  showSaltCalculator(summary, state.stateOverride);
+}
 
 function updateRoadsButton(): void {
   const zoom = map.getZoom();
-  if (zoom < ROAD_ZOOM - 1 && roads.count > 0) roads.clear();
+  if (zoom < ROAD_ZOOM - 1 && (roads.count > 0 || isSaltCalculatorOpen())) {
+    roads.clear();
+    hideSaltCalculator();
+  }
   roadsBtn.hidden = !state.forecast || zoom < ROAD_ZOOM;
+  if (roadsBtnLabel) {
+    roadsBtnLabel.textContent = roads.count > 0 ? 'Update roads & calculator' : 'Show roads & Ice Calculator';
+  }
   if (zoom >= ROAD_ZOOM && isInfoCardOpen()) refreshInfoCard();
 }
 
@@ -275,8 +323,9 @@ async function loadRoads(): Promise<void> {
     return;
   }
   const b = map.getBounds();
+  const center = map.getCenter();
   roadsBtn.hidden = true;
-  showToast('Loading roads…', { kind: 'loading' });
+  showToast('Loading roads & elevation…', { kind: 'loading' });
   try {
     const found = await fetchRoads({
       south: b.getSouth(),
@@ -284,10 +333,15 @@ async function loadRoads(): Promise<void> {
       north: b.getNorth(),
       east: b.getEast(),
     });
-    roads.show(found, fc, state.hour);
-    const counts = roads.recolor(fc, state.hour);
+    const elevations = await fetchRoadElevations(found, center.lat, center.lng);
+    hideInfoCard();
+    const summary = roads.show(found, fc, state.hour, elevations, {
+      method: state.saltMethod,
+      stateOverride: state.stateOverride,
+    });
+    showSaltCalculator(summary, state.stateOverride);
     showToast(
-      `${found.length} roads · ${counts.high} high risk · ${counts.medium} medium`,
+      `${summary.roadsCount} roads · ${summary.counts.high} high risk · ${summary.counts.medium} medium`,
       { durationMs: 4500 }
     );
   } catch (err) {
