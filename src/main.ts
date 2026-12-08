@@ -13,6 +13,8 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import './style.css';
 
+import { fetchTownBoundary, filterRoadsInBoundary } from './geo/townBoundary';
+import type { TownBoundary } from './geo/townBoundary';
 import { LOWER_48_BOUNDS, isOnLand } from './geo/usLand';
 import { FieldCanvas } from './map/fieldCanvas';
 import { RoadsLayer } from './map/roadsLayer';
@@ -21,14 +23,13 @@ import type { ViewGeometry } from './map/view';
 import { SnowCanvas } from './map/snowCanvas';
 import { fetchRoads } from './roads';
 import { getElement } from './ui/dom';
-import { hideGuide, isGuideOpen, setupGuide, showGuide } from './ui/guide';
 import { hideInfoCard, isInfoCardOpen, setupInfoCard, showInfoCard } from './ui/infoCard';
 import { renderLegend } from './ui/legend';
 import { setupSearch } from './ui/search';
 import type { Place } from './ui/search';
 import { Timeline } from './ui/timeline';
 import { hideToast, showToast } from './ui/toast';
-import { loadForecast, pointReport, pointSeries } from './weather/forecast';
+import { loadForecast, pointReport } from './weather/forecast';
 import type { Forecast } from './weather/forecast';
 import { fetchRoadElevations } from './weather/elevation';
 import { LAYERS } from './weather/layers';
@@ -41,8 +42,10 @@ import {
   showSaltCalculator,
 } from './ui/saltCalculator';
 
-// Zoom level at which single roads can be shown (about one town on screen).
-const ROAD_ZOOM = 12;
+// Zoom level at which roads in view can be loaded directly.
+const ROAD_ZOOM = 11;
+// Zoom level at which users can trigger full town border calculation.
+const TOWN_BORDER_ZOOM = 9;
 // Zoom levels where the weather colors are made fainter so streets show.
 const STREET_ZOOM = 10;
 // While playing, redraw at most this often (keeps phones smooth).
@@ -86,6 +89,7 @@ map.createPane('snowPane').style.zIndex = '360';
 const field = new FieldCanvas(map, 'fieldPane');
 const snow = new SnowCanvas(map, 'snowPane');
 const roads = new RoadsLayer(map);
+let townOutline: L.Polygon | null = null;
 
 // ---------- State ----------
 
@@ -100,6 +104,8 @@ const state = {
   saltMethod: 'prewet' as SaltMethod,
   stateOverride: null as string | null,
   loadingRoads: false,
+  areaMode: 'view' as 'view' | 'town',
+  townBoundary: null as TownBoundary | null,
 };
 
 // Pulsing dot where the user tapped.
@@ -143,7 +149,12 @@ function redrawTime(): void {
       method: state.saltMethod,
       stateOverride: state.stateOverride,
     });
-    if (isSaltCalculatorOpen()) showSaltCalculator(summary, state.stateOverride);
+    if (isSaltCalculatorOpen()) {
+      showSaltCalculator(summary, state.stateOverride, {
+        mode: state.areaMode,
+        townName: state.townBoundary?.name,
+      });
+    }
   }
   refreshInfoCard();
 }
@@ -191,14 +202,13 @@ function pickPoint(name: string, latlng: L.LatLng): void {
   }
   state.picked = { name, latlng };
   pickMarker.setLatLng(latlng).addTo(map);
-  if (isGuideOpen()) openGuide(); // guide follows the newly picked place
-  else refreshInfoCard();
+  refreshInfoCard();
 }
 
 function refreshInfoCard(): void {
   const fc = state.forecast;
   const picked = state.picked;
-  if (!fc || !picked || isGuideOpen()) return; // the guide covers the card
+  if (!fc || !picked) return;
   const report = pointReport(fc, state.hour, picked.latlng.lat, picked.latlng.lng);
   if (report.tempF !== report.tempF) return; // NaN: no data here
   const when = fc.times[Math.round(state.hour)];
@@ -213,48 +223,9 @@ setupInfoCard(
   },
   () => {
     if (!state.picked) return;
-    // Fly in, then load the roads once the map has settled.
-    map.once('moveend', () => void loadRoads());
-    map.flyTo(state.picked.latlng, 14, { duration: 1.6 });
-  },
-  () => openGuide()
+    void loadFullTown(state.picked.latlng.lat, state.picked.latlng.lng);
+  }
 );
-
-// ---------- "What should I do?" guide ----------
-
-setupGuide(() => {
-  hideGuide();
-  getElement('guide-btn', HTMLButtonElement).focus({ preventScroll: true });
-});
-getElement('guide-btn', HTMLButtonElement).addEventListener('click', () => openGuide());
-
-// Zoom level from which the map center is a good guess for "here".
-const CENTER_GUESS_ZOOM = 8;
-
-function openGuide(): void {
-  const fc = state.forecast;
-  if (!fc) {
-    showToast('The forecast is still loading. Try again in a moment.', { durationMs: 3000 });
-    return;
-  }
-  // Use the place the user picked; otherwise the middle of the map if
-  // they're zoomed in on land; otherwise ask them to choose a place.
-  let place = state.picked;
-  if (!place) {
-    const center = map.getCenter();
-    if (map.getZoom() >= CENTER_GUESS_ZOOM && isOnLand(center.lat, center.lng)) {
-      place = { name: formatLatLon(center), latlng: center };
-    }
-  }
-  if (!place) {
-    showToast('First search for your town or tap your area on the map.', { durationMs: 4500 });
-    getElement('search-input', HTMLInputElement).focus();
-    return;
-  }
-  hideInfoCard();
-  if (window.innerWidth < 760) hideSaltCalculator();
-  showGuide(place.name, place.latlng.lat, place.latlng.lng, pointSeries(fc, place.latlng.lat, place.latlng.lng));
-}
 
 function formatLatLon(latlng: L.LatLng): string {
   const lat = `${Math.abs(latlng.lat).toFixed(2)}°${latlng.lat >= 0 ? 'N' : 'S'}`;
@@ -273,11 +244,22 @@ setupSearch(
   (message) => showToast(message, { kind: 'error', durationMs: 4000 })
 );
 
-// ---------- Roads & Ice Calculator (town zoom only) ----------
+// ---------- Roads & Ice Calculator (town borders or current view) ----------
 
+const areaActions = getElement('area-actions', HTMLDivElement);
 const roadsBtn = getElement('roads-btn', HTMLButtonElement);
 const roadsBtnLabel = roadsBtn.querySelector('span');
-roadsBtn.addEventListener('click', () => void loadRoads());
+const townBtn = getElement('town-btn', HTMLButtonElement);
+
+roadsBtn.addEventListener('click', () => {
+  clearTownBoundary();
+  state.areaMode = 'view';
+  void loadViewRoads();
+});
+townBtn.addEventListener('click', () => {
+  const pos = state.picked?.latlng ?? map.getCenter();
+  void loadFullTown(pos.lat, pos.lng);
+});
 
 setupSaltCalculator({
   onMethodChange: (method) => {
@@ -288,12 +270,42 @@ setupSaltCalculator({
     state.stateOverride = code;
     recalculateRoads();
   },
-  onFocusRoad: (roadId) => roads.focusRoad(roadId),
-  onRefresh: () => void loadRoads(),
+  onFocusRoad: (roadId) => roads.focusRoad(roadId, isSaltCalculatorOpen()),
+  onFullTown: () => {
+    const pos = state.picked?.latlng ?? map.getCenter();
+    void loadFullTown(pos.lat, pos.lng);
+  },
+  onRefresh: () => {
+    if (state.areaMode === 'town' && state.townBoundary) {
+      const b = state.townBoundary.bounds;
+      void loadFullTown((b.south + b.north) / 2, (b.west + b.east) / 2);
+    } else {
+      void loadViewRoads();
+    }
+  },
   onClose: () => {
     updateRoadsButton();
   },
 });
+
+function clearTownBoundary(): void {
+  townOutline?.remove();
+  townOutline = null;
+  state.townBoundary = null;
+}
+
+function setTownBoundaryOutline(boundary: TownBoundary): void {
+  clearTownBoundary();
+  state.townBoundary = boundary;
+  townOutline = L.polygon(boundary.latLngRings, {
+    color: '#60a5fa',
+    weight: 2,
+    dashArray: '6 4',
+    fillColor: '#60a5fa',
+    fillOpacity: 0.05,
+    interactive: false,
+  }).addTo(map);
+}
 
 function recalculateRoads(): void {
   if (!state.forecast || roads.count === 0) return;
@@ -301,34 +313,44 @@ function recalculateRoads(): void {
     method: state.saltMethod,
     stateOverride: state.stateOverride,
   });
-  showSaltCalculator(summary, state.stateOverride);
+  showSaltCalculator(summary, state.stateOverride, {
+    mode: state.areaMode,
+    townName: state.townBoundary?.name,
+  });
 }
 
 function updateRoadsButton(): void {
   const zoom = map.getZoom();
-  if (zoom < ROAD_ZOOM - 1 && (roads.count > 0 || isSaltCalculatorOpen())) {
+  const minKeepZoom = state.areaMode === 'town' ? TOWN_BORDER_ZOOM - 1 : ROAD_ZOOM - 1;
+  if (zoom < minKeepZoom && (roads.count > 0 || isSaltCalculatorOpen())) {
     roads.clear();
+    clearTownBoundary();
+    state.areaMode = 'view';
     hideSaltCalculator();
   }
-  roadsBtn.hidden = !state.forecast || zoom < ROAD_ZOOM || state.loadingRoads || isSaltCalculatorOpen();
+  const canShowActions = Boolean(state.forecast) && !state.loadingRoads && !isSaltCalculatorOpen();
+  const showViewBtn = canShowActions && zoom >= ROAD_ZOOM;
+  const showTownBtn = canShowActions && zoom >= TOWN_BORDER_ZOOM;
+  roadsBtn.hidden = !showViewBtn;
+  townBtn.hidden = !showTownBtn;
+  areaActions.hidden = !showViewBtn && !showTownBtn;
   if (roadsBtnLabel) {
-    roadsBtnLabel.textContent =
-      roads.count > 0 ? 'Show Ice Calculator' : 'Show roads & Ice Calculator';
+    roadsBtnLabel.textContent = roads.count > 0 ? 'Show salt calculator' : 'Roads in view';
   }
   if (zoom >= ROAD_ZOOM && isInfoCardOpen()) refreshInfoCard();
 }
 
-async function loadRoads(): Promise<void> {
+async function loadViewRoads(): Promise<void> {
   const fc = state.forecast;
   if (!fc || state.loadingRoads) return;
   if (map.getZoom() < ROAD_ZOOM) {
-    showToast('Zoom in closer to see single roads.', { durationMs: 3000 });
+    showToast('Zoom in closer or click "Full town" to calculate by town borders.', { durationMs: 3500 });
     return;
   }
   const b = map.getBounds();
   const center = map.getCenter();
   state.loadingRoads = true;
-  roadsBtn.hidden = true;
+  areaActions.hidden = true;
   showToast('Loading roads & elevation…', { kind: 'loading' });
   try {
     const { roads: found, clamped } = await fetchRoads({
@@ -343,8 +365,8 @@ async function loadRoads(): Promise<void> {
       method: state.saltMethod,
       stateOverride: state.stateOverride,
     });
-    showSaltCalculator(summary, state.stateOverride);
-    const scopeNote = clamped ? ' (area capped near center)' : '';
+    showSaltCalculator(summary, state.stateOverride, { mode: 'view' });
+    const scopeNote = clamped ? ' (viewport capped)' : '';
     showToast(
       `${summary.roadsCount} roads · ${summary.counts.high} high risk · ${summary.counts.medium} medium${scopeNote}`,
       { durationMs: 4500 }
@@ -361,20 +383,74 @@ async function loadRoads(): Promise<void> {
   }
 }
 
-// ---------- Welcome / help ----------
+async function loadFullTown(lat: number, lon: number): Promise<void> {
+  const fc = state.forecast;
+  if (!fc || state.loadingRoads) return;
+  state.loadingRoads = true;
+  areaActions.hidden = true;
+  showToast('Finding town borders…', { kind: 'loading' });
+  try {
+    const boundary = await fetchTownBoundary(lat, lon);
+    if (!boundary) {
+      state.loadingRoads = false;
+      clearTownBoundary();
+      state.areaMode = 'view';
+      showToast('No municipal border found here — loading roads in view.', { durationMs: 3500 });
+      if (map.getZoom() < ROAD_ZOOM) {
+        map.once('moveend', () => void loadViewRoads());
+        map.flyTo([lat, lon], 13, { duration: 1.2 });
+      } else {
+        void loadViewRoads();
+      }
+      return;
+    }
 
-const welcome = getElement('welcome', HTMLDivElement);
-const WELCOME_SEEN_KEY = 'welcome-seen-v1';
-function openWelcome(): void {
-  welcome.hidden = false;
-  getElement('welcome-ok', HTMLButtonElement).focus();
+    state.areaMode = 'town';
+    setTownBoundaryOutline(boundary);
+
+    const rightPad = window.innerWidth >= 760 ? 540 : 20;
+    const bottomPad = window.innerWidth >= 760 ? 130 : 260;
+    map.fitBounds(
+      [
+        [boundary.bounds.south, boundary.bounds.west],
+        [boundary.bounds.north, boundary.bounds.east],
+      ],
+      { paddingTopLeft: [24, 70], paddingBottomRight: [rightPad, bottomPad], maxZoom: 14 }
+    );
+
+    showToast(`Loading roads in ${boundary.name}…`, { kind: 'loading' });
+    const { roads: allInBox, clamped } = await fetchRoads(boundary.bounds, { fullArea: true });
+    const inTown = filterRoadsInBoundary(allInBox, boundary);
+    const townRoads = inTown.length > 0 ? inTown : allInBox;
+    const cLat = (boundary.bounds.south + boundary.bounds.north) / 2;
+    const cLon = (boundary.bounds.west + boundary.bounds.east) / 2;
+    const elevations = await fetchRoadElevations(townRoads, cLat, cLon);
+
+    hideInfoCard();
+    const summary = roads.show(townRoads, fc, state.hour, elevations, {
+      method: state.saltMethod,
+      stateOverride: state.stateOverride,
+    });
+    showSaltCalculator(summary, state.stateOverride, {
+      mode: 'town',
+      townName: boundary.name,
+    });
+    const scopeNote = clamped ? ' (area capped to limit)' : '';
+    showToast(
+      `${boundary.name}: ${summary.roadsCount} roads · ${summary.counts.high} high · ${summary.counts.medium} medium${scopeNote}`,
+      { durationMs: 4500 }
+    );
+  } catch (err) {
+    console.error(err);
+    showToast('Could not load town roads (map servers may be busy). Try again in a moment.', {
+      kind: 'error',
+      durationMs: 6000,
+    });
+  } finally {
+    state.loadingRoads = false;
+    updateRoadsButton();
+  }
 }
-getElement('welcome-ok', HTMLButtonElement).addEventListener('click', () => {
-  welcome.hidden = true;
-  localStorage.setItem(WELCOME_SEEN_KEY, '1');
-});
-getElement('help-btn', HTMLButtonElement).addEventListener('click', openWelcome);
-if (!localStorage.getItem(WELCOME_SEEN_KEY)) openWelcome();
 
 // ---------- Start ----------
 

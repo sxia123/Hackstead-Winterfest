@@ -4,6 +4,7 @@
 // - Lists each road by treatment priority with its rate, length, lanes & load.
 
 import { escapeHtml } from '../map/roadsLayer';
+import { renderRoadBadgeHtml } from './roadBadge';
 import type { AreaSaltSummary, RoadCalculation } from '../map/roadsLayer';
 import { RISK_LEVELS } from '../weather/risk';
 import { ALL_STATES } from '../weather/saltCharts';
@@ -18,11 +19,13 @@ const panel = getElement('salt-calc', HTMLElement);
 const bodyEl = getElement('salt-calc-body', HTMLDivElement);
 const stateSelect = getElement('salt-state-select', HTMLSelectElement);
 const agencyEl = getElement('salt-agency', HTMLSpanElement);
+const townBtn = getElement('salt-town-btn', HTMLButtonElement);
 const refreshBtn = getElement('salt-refresh-btn', HTMLButtonElement);
 const toggleBtn = getElement('salt-toggle-btn', HTMLButtonElement);
 const closeBtn = getElement('salt-close-btn', HTMLButtonElement);
 const totalTonsEl = getElement('salt-total-tons', HTMLElement);
 const totalSubEl = getElement('salt-total-sub', HTMLSpanElement);
+const fullTownBtn = getElement('salt-full-town-btn', HTMLButtonElement);
 const riskCountsEl = getElement('salt-risk-counts', HTMLDivElement);
 const procBrineEl = getElement('proc-brine', HTMLElement);
 const procColdEl = getElement('proc-cold', HTMLElement);
@@ -37,6 +40,7 @@ export interface SaltCalculatorCallbacks {
   onMethodChange: (method: SaltMethod) => void;
   onStateChange: (stateCode: string | null) => void;
   onFocusRoad: (roadId: number) => void;
+  onFullTown: () => void;
   onRefresh: () => void;
   onClose: () => void;
 }
@@ -77,6 +81,8 @@ export function setupSaltCalculator(callbacks: SaltCalculatorCallbacks): void {
     });
   });
 
+  townBtn.addEventListener('click', () => callbacks.onFullTown());
+  fullTownBtn.addEventListener('click', () => callbacks.onFullTown());
   refreshBtn.addEventListener('click', () => callbacks.onRefresh());
 
   toggleBtn.addEventListener('click', () => {
@@ -98,13 +104,27 @@ export function setupSaltCalculator(callbacks: SaltCalculatorCallbacks): void {
   });
 }
 
-export function showSaltCalculator(summary: AreaSaltSummary, stateOverride: string | null): void {
+export interface AreaScopeInfo {
+  mode: 'view' | 'town';
+  townName?: string | null;
+}
+
+export function showSaltCalculator(
+  summary: AreaSaltSummary,
+  stateOverride: string | null,
+  scope: AreaScopeInfo = { mode: 'view' }
+): void {
   lastSummary = summary;
   panel.hidden = false;
 
   // Keep dropdown synced: show auto-detected state when not overridden, or the override.
   stateSelect.value = stateOverride ?? summary.procedure.code;
-  agencyEl.textContent = summary.procedure.agency;
+  agencyEl.textContent =
+    scope.mode === 'town' && scope.townName
+      ? `${summary.procedure.agency} · ${scope.townName}`
+      : summary.procedure.agency;
+  townBtn.hidden = scope.mode === 'town';
+  fullTownBtn.hidden = scope.mode === 'town';
 
   const methodButtons = panel.querySelectorAll<HTMLButtonElement>('.salt-method-btn');
   methodButtons.forEach((b) =>
@@ -134,9 +154,9 @@ export function showSaltCalculator(summary: AreaSaltSummary, stateOverride: stri
   }
 
   riskCountsEl.innerHTML = `
-    <span class="salt-pill salt-pill--high">${summary.counts.high} High</span>
-    <span class="salt-pill salt-pill--medium">${summary.counts.medium} Medium</span>
-    <span class="salt-pill salt-pill--low">${summary.counts.low} Low</span>
+    <span class="salt-stat"><i class="dot-inline" style="background:var(--risk-high)"></i>${summary.counts.high} high</span>
+    <span class="salt-stat"><i class="dot-inline" style="background:var(--risk-medium)"></i>${summary.counts.medium} med</span>
+    <span class="salt-stat"><i class="dot-inline" style="background:var(--risk-low)"></i>${summary.counts.low} low</span>
   `;
 
   procBrineEl.textContent = summary.procedure.brinePolicy;
@@ -166,11 +186,10 @@ function renderRoadList(summary: AreaSaltSummary): void {
   const shown = filtered.slice(0, MAX_LIST_ITEMS);
   const rows = shown.map((item) => {
     const color = RISK_LEVELS[item.level].color;
-    const tags: string[] = [];
-    if (item.road.isBridge) tags.push('<span class="salt-tag salt-tag--warn">Bridge</span>');
-    if (item.isSteep) {
-      tags.push(`<span class="salt-tag salt-tag--warn">Slope ${item.gradePct.toFixed(0)}%</span>`);
-    }
+    const notes: string[] = [];
+    if (item.road.isBridge) notes.push('Bridge');
+    if (item.isSteep) notes.push(`${item.gradePct.toFixed(0)}% grade`);
+    const noteSuffix = notes.length ? ` · ${escapeHtml(notes.join(' · '))}` : '';
 
     let rateHtml = '';
     if (item.salt.status === 'treat') {
@@ -195,8 +214,8 @@ function renderRoadList(summary: AreaSaltSummary): void {
         <button type="button" class="salt-road-btn" data-road-id="${item.road.id}">
           <span class="salt-road-btn__dot" style="background:${color}" aria-hidden="true"></span>
           <span class="salt-road-btn__main">
-            <span class="salt-road-btn__title">${escapeHtml(item.road.name)} ${tags.join('')}</span>
-            <span class="salt-road-btn__meta">${escapeHtml(item.road.type.replace('_', ' '))} · ${item.road.lanes} ln · ${item.lengthMiles.toFixed(2)} mi (${item.laneMiles.toFixed(2)} ln-mi)</span>
+            <span class="salt-road-btn__title">${renderRoadBadgeHtml(item.road)}</span>
+            <span class="salt-road-btn__meta">${escapeHtml(item.road.type.replace('_', ' '))} · ${item.road.lanes} ln · ${item.lengthMiles.toFixed(2)} mi${noteSuffix}</span>
           </span>
           <span class="salt-road-btn__rate">${rateHtml}</span>
         </button>

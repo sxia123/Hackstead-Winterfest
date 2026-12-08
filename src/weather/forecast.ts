@@ -25,7 +25,7 @@ export const GRID_COLS = Math.round((GRID.lonMax - GRID.lonMin) / GRID.dLon) + 1
 
 const FORECAST_HOURS = 48;
 // Bump the version whenever the saved shape changes, so old copies are ignored.
-const CACHE_KEY = 'forecast-grid-v2';
+const CACHE_KEY = 'forecast-grid-v3';
 const CACHE_MAX_AGE_MS = 60 * 60 * 1000; // one hour
 const POINTS_PER_REQUEST = 200;
 
@@ -43,6 +43,7 @@ export interface Forecast {
   times: Date[]; // start of each hour; times[0] is the current hour
   fetchedAt: number;
   tempF: Float32Array[];
+  dewPointF: Float32Array[];
   precipIn: Float32Array[]; // rain + melted snow during that hour, inches
   snowIn: Float32Array[]; // new snow during that hour, inches
   snowTotalIn: Float32Array[]; // new snow from now up to that hour, inches
@@ -65,6 +66,7 @@ interface CachedForecast {
   cells: number[]; // grid cell index of each point
   times: string[]; // ISO hours in UTC, e.g. "2026-12-06T18:00"
   temp: number[][]; // [point][hour]
+  dewPoint: number[][];
   precip: number[][];
   snowfall: number[][]; // inches
   snowDepthFt: number[][]; // Open-Meteo gives snow depth in FEET
@@ -122,6 +124,7 @@ async function fetchFromOpenMeteo(): Promise<CachedForecast> {
     cells: cells.map((c) => c.index),
     times: points[0].hourly.time,
     temp: points.map((p) => p.hourly.temperature_2m),
+    dewPoint: points.map((p) => p.hourly.dew_point_2m),
     precip: points.map((p) => p.hourly.precipitation),
     snowfall: points.map((p) => p.hourly.snowfall),
     snowDepthFt: points.map((p) => p.hourly.snow_depth),
@@ -134,6 +137,7 @@ interface OpenMeteoPoint {
   hourly: {
     time: string[];
     temperature_2m: number[];
+    dew_point_2m: number[];
     precipitation: number[];
     snowfall: number[];
     snow_depth: number[];
@@ -148,7 +152,7 @@ async function requestChunk(
   const params = new URLSearchParams({
     latitude: cells.map((c) => c.lat.toFixed(2)).join(','),
     longitude: cells.map((c) => c.lon.toFixed(2)).join(','),
-    hourly: 'temperature_2m,precipitation,snowfall,snow_depth,weather_code,wind_speed_10m',
+    hourly: 'temperature_2m,dew_point_2m,precipitation,snowfall,snow_depth,weather_code,wind_speed_10m',
     forecast_hours: String(FORECAST_HOURS),
     temperature_unit: 'fahrenheit',
     wind_speed_unit: 'mph',
@@ -178,6 +182,7 @@ function buildForecast(raw: CachedForecast): Forecast {
     times,
     fetchedAt: raw.fetchedAt,
     tempF: emptyGrids(),
+    dewPointF: emptyGrids(),
     precipIn: emptyGrids(),
     snowIn: emptyGrids(),
     snowTotalIn: emptyGrids(),
@@ -192,6 +197,8 @@ function buildForecast(raw: CachedForecast): Forecast {
     for (let h = 0; h < times.length; h++) {
       const src = h + first; // hour index in the raw arrays
       const temp = num(raw.temp[p][src]);
+      const dewPoint = num(raw.dewPoint?.[p]?.[src]);
+      const wind = num(raw.windSpeed[p][src]);
       const snow = num(raw.snowfall[p][src]) || 0;
       const depthIn = num(raw.snowDepthFt[p][src]) * 12;
       const freezing = FREEZING_CODES.has(raw.code[p][src]) ? 1 : 0;
@@ -205,14 +212,17 @@ function buildForecast(raw: CachedForecast): Forecast {
       for (let k = Math.max(0, src - 2); k <= src; k++) recent += num(raw.precip[p][k]) || 0;
 
       fc.tempF[h][cell] = temp;
+      fc.dewPointF[h][cell] = dewPoint;
       fc.precipIn[h][cell] = num(raw.precip[p][src]);
       fc.snowIn[h][cell] = snow;
       fc.snowTotalIn[h][cell] = snowSoFar;
       fc.snowDepthIn[h][cell] = depthIn;
-      fc.windMph[h][cell] = num(raw.windSpeed[p][src]);
+      fc.windMph[h][cell] = wind;
       fc.freezingRain[h][cell] = freezing;
       fc.iceRisk[h][cell] = iceRiskScore({
         tempF: temp,
+        dewPointF: dewPoint,
+        windMph: wind,
         recentPrecipIn: recent,
         freezingRain: freezing === 1,
         snowDepthIn: depthIn || 0,
@@ -238,7 +248,8 @@ function readCache(): CachedForecast | null {
 
 function writeCache(data: CachedForecast): void {
   try {
-    localStorage.removeItem('forecast-grid-v1'); // old format, no longer used
+    localStorage.removeItem('forecast-grid-v1');
+    localStorage.removeItem('forecast-grid-v2');
     localStorage.setItem(CACHE_KEY, JSON.stringify(data));
   } catch {
     // Storage full or blocked (private browsing): just skip caching.
@@ -301,6 +312,7 @@ export function sampleAt(values: Float32Array, fr: number, fc: number): number {
 /** Everything we know about one spot at one (possibly fractional) hour. */
 export interface PointReport {
   tempF: number;
+  dewPointF: number;
   windMph: number;
   recentPrecipIn: number;
   snowRateIn: number; // snow falling this hour, inches
@@ -319,6 +331,7 @@ export function pointReport(fc: Forecast, hour: number, lat: number, lon: number
   }
   return {
     tempF: at('tempF'),
+    dewPointF: at('dewPointF'),
     windMph: at('windMph'),
     recentPrecipIn: recent,
     snowRateIn: at('snowIn'),

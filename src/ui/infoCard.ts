@@ -1,5 +1,4 @@
-// The details card for a tapped spot: risk level in words, advice, and the
-// weather numbers behind it. Bottom sheet on phones, side card on computers.
+// Compact spot readout when tapping a location on the map.
 
 import { formatHour, getElement, hoursFromNow } from './dom';
 import { windChillF } from '../guidance/conditions';
@@ -9,25 +8,18 @@ import { RISK_LEVELS, riskLevel } from '../weather/risk';
 const card = getElement('info-card', HTMLElement);
 const place = getElement('info-place', HTMLDivElement);
 const time = getElement('info-time', HTMLDivElement);
-const badge = getElement('info-badge', HTMLDivElement);
-const advice = getElement('info-advice', HTMLParagraphElement);
+const badge = getElement('info-badge', HTMLSpanElement);
 const temp = getElement('info-temp', HTMLElement);
 const feels = getElement('info-feels', HTMLElement);
 const depth = getElement('info-depth', HTMLElement);
 const newSnowLabel = getElement('info-new-label', HTMLElement);
 const newSnow = getElement('info-new', HTMLElement);
-const guideBtn = getElement('info-guide', HTMLButtonElement);
 const roadsBtn = getElement('info-roads', HTMLButtonElement);
 const closeBtn = getElement('info-close', HTMLButtonElement);
 
-export function setupInfoCard(
-  onClose: () => void,
-  onSeeRoads: () => void,
-  onGuide: () => void
-): void {
+export function setupInfoCard(onClose: () => void, onSeeRoads: () => void): void {
   closeBtn.addEventListener('click', onClose);
   roadsBtn.addEventListener('click', onSeeRoads);
-  guideBtn.addEventListener('click', onGuide);
 }
 
 export function showInfoCard(
@@ -42,20 +34,17 @@ export function showInfoCard(
   place.textContent = placeName;
   time.textContent = `${formatHour(when)} · ${hoursFromNow(hourIndex)}`;
   badge.className = `risk-badge risk-badge--${level}`;
-  badge.textContent = `${info.label} ice risk`;
-  advice.textContent = report.freezingRain
-    ? 'Freezing rain: roads, sidewalks and power lines can ice over fast. Stay off the roads.'
-    : info.advice;
+  badge.textContent = report.freezingRain ? 'Freezing rain' : `${info.label} risk`;
 
   temp.textContent = `${Math.round(report.tempF)}°F`;
   feels.textContent = `${Math.round(windChillF(report.tempF, report.windMph))}°F`;
   depth.textContent = inchesText(report.snowDepthIn);
-  // At "now" show what's falling this hour; later, the total until then.
+
   if (Math.round(hourIndex) === 0) {
-    newSnowLabel.textContent = 'Snowing now';
-    newSnow.textContent = report.snowRateIn >= 0.01 ? `${report.snowRateIn.toFixed(1)} in/h` : 'No';
+    newSnowLabel.textContent = 'Snow';
+    newSnow.textContent = report.snowRateIn >= 0.01 ? `${report.snowRateIn.toFixed(1)} in/h` : '0 in';
   } else {
-    newSnowLabel.textContent = 'New snow by then';
+    newSnowLabel.textContent = 'New snow';
     newSnow.textContent = inchesText(report.snowTotalIn);
   }
   roadsBtn.hidden = !offerRoads;
@@ -63,7 +52,7 @@ export function showInfoCard(
 }
 
 function inchesText(inches: number): string {
-  if (!(inches >= 0.1)) return 'None';
+  if (!(inches >= 0.1)) return '0 in';
   return inches < 10 ? `${inches.toFixed(1)} in` : `${Math.round(inches)} in`;
 }
 

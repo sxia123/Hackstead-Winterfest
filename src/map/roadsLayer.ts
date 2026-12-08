@@ -14,8 +14,10 @@ import {
 import type { ElevationLookup } from '../weather/elevation';
 import { pointReport } from '../weather/forecast';
 import type { Forecast } from '../weather/forecast';
-import { RISK_LEVELS, iceRiskScore, raiseLevel, riskLevel } from '../weather/risk';
+import { RISK_LEVELS, assessRoadRisk } from '../weather/risk';
 import type { RiskLevel } from '../weather/risk';
+import { escapeHtml, renderRoadBadgeHtml } from '../ui/roadBadge';
+export { escapeHtml };
 import { calculateSaltRate, getStateProcedure } from '../weather/saltCharts';
 import type { SaltMethod, SaltRecommendation, StateProcedure } from '../weather/saltCharts';
 
@@ -171,7 +173,7 @@ export class RoadsLayer {
         procedure: null,
       };
       // Build popup HTML when opened so it reflects the current timeline hour & DOT chart.
-      line.bindPopup(() => popupHtml(item), { className: 'dark-popup', maxWidth: 300 });
+      line.bindPopup(() => popupHtml(item), { className: 'dark-popup', maxWidth: 265 });
       outline.addTo(this.group);
       line.addTo(this.group);
       this.drawn.push(item);
@@ -210,46 +212,61 @@ export class RoadsLayer {
         item.gridElevM
       );
 
-      const score = iceRiskScore({
+      const assessment = assessRoadRisk({
         tempF: adjustedTempF,
+        dewPointF: report.dewPointF,
+        windMph: report.windMph,
         recentPrecipIn: report.recentPrecipIn,
         freezingRain: report.freezingRain,
         snowDepthIn: report.snowDepthIn,
+        isBridge: item.road.isBridge,
+        isSteep: item.isSteep,
       });
 
-      let level = riskLevel(score || 0);
+      const score = assessment.score;
+      const level = assessment.level;
       const reasons: string[] = [];
 
       if (Math.abs(tempDeltaF) >= 0.8) {
         const sign = tempDeltaF > 0 ? '+' : '';
         reasons.push(
-          `Est. road temp ${Math.round(adjustedTempF)}°F (${sign}${tempDeltaF.toFixed(1)}°F for elevation)`
+          `Est. air temp ${Math.round(adjustedTempF)}°F (${sign}${tempDeltaF.toFixed(1)}°F for elevation)`
         );
       } else {
         reasons.push(`Air temperature about ${Math.round(adjustedTempF)}°F`);
       }
 
-      if (report.freezingRain) reasons.push('Freezing rain forecast');
-      else if (report.recentPrecipIn >= 0.005) reasons.push('Rain or snow in the last 3 hours');
+      if (report.freezingRain) {
+        reasons.push('Freezing rain forecast (glazes roads on contact)');
+      } else if (report.recentPrecipIn >= 0.005) {
+        reasons.push('Rain or snow in the last 3 hours (wet pavement)');
+      } else if (assessment.frostRisk) {
+        reasons.push('Humid air near dew point: frost / black ice risk');
+      } else if (assessment.dryCold) {
+        reasons.push('Dry pavement: cold air, but no recent precip or frost');
+      }
 
-      if (report.snowDepthIn >= 1) {
+      if (report.snowDepthIn >= 0.5) {
         reasons.push(`About ${Math.round(report.snowDepthIn)} in of snow on the ground`);
       }
 
-      if (item.road.isBridge) {
-        level = raiseLevel(level);
-        reasons.push('Bridge: loses heat faster and freezes first');
-      }
-      if (item.isSteep) {
-        level = raiseLevel(level);
-        reasons.push(`Steep grade (~${item.gradePct.toFixed(1)}% slope): low traction risk`);
+      if (assessment.bridgeCooled) {
+        reasons.push('Bridge: deck cools ~3°F faster and freezes first');
+      } else if (item.road.isBridge) {
+        reasons.push('Bridge structure (above freezing / dry)');
       }
 
-      const salt = calculateSaltRate(procedure, adjustedTempF, level, {
+      if (assessment.steepAmplified) {
+        reasons.push(`Steep grade (~${item.gradePct.toFixed(1)}% slope): high traction loss risk on ice`);
+      } else if (item.isSteep) {
+        reasons.push(`Steep grade (~${item.gradePct.toFixed(1)}% slope)`);
+      }
+
+      const salt = calculateSaltRate(procedure, assessment.surfaceTempF, level, {
         method: options.method,
         freezingRain: report.freezingRain,
         isPriorityRoute: PRIORITY_TYPES.has(item.road.type),
-        isBridgeOrSteep: item.road.isBridge || item.isSteep,
+        isBridgeOrSteep: assessment.bridgeCooled || assessment.steepAmplified,
       });
 
       const roadSaltLb = Math.round(salt.lbPerLaneMile * item.laneMiles);
@@ -319,11 +336,17 @@ export class RoadsLayer {
     };
   }
 
-  /** Center on a road and open its Ice & Salt Calculator popup. */
-  focusRoad(roadId: number): void {
+  /** Center on a road and open its Ice & Salt Calculator popup in the visible map area. */
+  focusRoad(roadId: number, panelOpen = false): void {
     const item = this.drawn.find((d) => d.road.id === roadId);
     if (!item) return;
-    this.map.panTo([item.midLat, item.midLon], { animate: true });
+    if (panelOpen && window.innerWidth >= 760) {
+      const targetPt = this.map.project([item.midLat, item.midLon]);
+      const shifted = this.map.unproject(L.point(targetPt.x + 195, targetPt.y));
+      this.map.panTo(shifted, { animate: true });
+    } else {
+      this.map.panTo([item.midLat, item.midLon], { animate: true });
+    }
     item.line.openPopup([item.midLat, item.midLon]);
   }
 }
@@ -337,36 +360,29 @@ function popupHtml(item: DrawnRoad): string {
 
   let saltHtml = '';
   if (calc.salt.status === 'none') {
-    saltHtml = `<div class="road-popup__salt-value">No salt needed</div>
-      <div class="road-popup__salt-note">${escapeHtml(calc.salt.note)}</div>`;
+    saltHtml = `<div class="road-popup__salt-value">No salt needed</div>`;
   } else if (calc.salt.status === 'blend_only') {
-    saltHtml = `<div class="road-popup__salt-value">Straight salt ineffective</div>
+    saltHtml = `<div class="road-popup__salt-value">Blends / sand only</div>
       <div class="road-popup__salt-note">${escapeHtml(calc.salt.note)}</div>`;
   } else {
     saltHtml = `<div class="road-popup__salt-value">${calc.salt.lbPerLaneMile} lb/lane-mi <span class="muted">(${calc.salt.kgPerLaneKm} kg/lane-km)</span></div>
-      <div class="road-popup__salt-total">Est. road load: <strong>${calc.totalSaltLb.toLocaleString()} lb</strong> (${calc.totalSaltKg.toLocaleString()} kg)</div>
-      <div class="road-popup__salt-note">${escapeHtml(calc.salt.bracketLabel)} · ${escapeHtml(calc.salt.note)}</div>`;
+      <div class="road-popup__salt-total">Est. load: <strong>${calc.totalSaltLb.toLocaleString()} lb</strong> (${calc.totalSaltKg.toLocaleString()} kg) · ${escapeHtml(proc.agency)}</div>`;
   }
 
   return `
     <div class="road-popup">
-      <div class="road-popup__name">${escapeHtml(item.road.name)}</div>
-      <div class="risk-badge risk-badge--${calc.level}">${info.label} ice risk</div>
+      <div class="road-popup__name">${renderRoadBadgeHtml(item.road)}</div>
+      <div class="road-popup__sub">
+        <span class="risk-badge risk-badge--${calc.level}">${info.label} risk</span>
+        <span class="road-popup__meta">${escapeHtml(item.road.type.replace('_', ' '))} · ${item.road.lanes} ln · ${calc.lengthMiles.toFixed(2)} mi${escapeHtml(elevText)}</span>
+      </div>
       <ul class="road-popup__reasons">
         ${calc.reasons.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}
       </ul>
       <div class="road-popup__calc">
-        <div class="road-popup__calc-head">${escapeHtml(proc.code)} · ${escapeHtml(proc.agency)} Ice &amp; Salt Calculator</div>
         ${saltHtml}
       </div>
-      <div class="road-popup__meta">${escapeHtml(item.road.type.replace('_', ' '))} · ${item.road.lanes} lane${item.road.lanes === 1 ? '' : 's'} · ${calc.lengthMiles.toFixed(2)} mi (${calc.laneMiles.toFixed(2)} lane-mi)${escapeHtml(elevText)}</div>
     </div>`;
 }
 
-// Road names come from OpenStreetMap (anyone can edit it), so escape them
-// before putting them into HTML.
-export function escapeHtml(text: string): string {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
-}
+

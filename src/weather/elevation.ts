@@ -88,10 +88,10 @@ export async function fetchRoadElevations(
   centerLat: number,
   centerLon: number
 ): Promise<ElevationLookup> {
-  // Choose quantization step so a dense city still stays within ~500 unique points.
-  let stepDeg = 0.0015; // ~165 m
-  if (roads.length > 350) stepDeg = 0.0025;
-  if (roads.length > 750) stepDeg = 0.004;
+  // Choose quantization step so a dense city stays within ~300 unique points.
+  let stepDeg = 0.002; // ~220 m
+  if (roads.length > 350) stepDeg = 0.003;
+  if (roads.length > 750) stepDeg = 0.0045;
 
   const missing = new Map<string, { lat: number; lon: number }>();
 
@@ -123,28 +123,28 @@ export async function fetchRoadElevations(
     for (let i = 0; i < toFetch.length; i += BATCH_SIZE) {
       batches.push(toFetch.slice(i, i + BATCH_SIZE));
     }
-    await Promise.all(
-      batches.map(async (batch) => {
-        try {
-          const lats = batch.map(([, p]) => p.lat).join(',');
-          const lons = batch.map(([, p]) => p.lon).join(',');
-          const res = await fetch(`${ELEVATION_API}?latitude=${lats}&longitude=${lons}`, {
-            signal: AbortSignal.timeout(TIMEOUT_MS),
-          });
-          if (!res.ok) return;
-          const json: { elevation?: number[] } = await res.json();
-          if (!Array.isArray(json.elevation)) return;
-          batch.forEach(([key], idx) => {
-            const val = json.elevation?.[idx];
-            if (typeof val === 'number' && Number.isFinite(val)) {
-              elevCache.set(key, val);
-            }
-          });
-        } catch {
-          // Non-fatal: roads still calculate with air temperature & bridge risk.
-        }
-      })
-    );
+    // Fetch batches sequentially to avoid triggering Open-Meteo 429 rate limits.
+    for (const batch of batches) {
+      try {
+        const lats = batch.map(([, p]) => p.lat).join(',');
+        const lons = batch.map(([, p]) => p.lon).join(',');
+        const res = await fetch(`${ELEVATION_API}?latitude=${lats}&longitude=${lons}`, {
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        if (!res.ok) break; // stop on rate-limit/server error instead of retrying
+        const json: { elevation?: number[] } = await res.json();
+        if (!Array.isArray(json.elevation)) continue;
+        batch.forEach(([key], idx) => {
+          const val = json.elevation?.[idx];
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            elevCache.set(key, val);
+          }
+        });
+      } catch {
+        // Non-fatal: roads still calculate with air temperature & bridge risk.
+        break;
+      }
+    }
   }
 
   return {
