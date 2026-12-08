@@ -5,18 +5,52 @@
    ========================================================================= */
 
 :root {
+  /* ----- Dark mode (the original look) ----- */
+  color-scheme: dark;
   --bg: #0b0f16;
-  --panel: rgba(17, 22, 31, 0.78);
+  --panel: rgba(17, 22, 31, 0.78); /* floating see-through panels */
   --panel-solid: #141a24;
   --panel-border: rgba(255, 255, 255, 0.09);
   --panel-hover: rgba(255, 255, 255, 0.07);
+  --panel-press: rgba(40, 48, 62, 0.9);
   --text: #f2f5f9;
   --muted: #a9b3c3;
   --accent: #7cc4ff;
   --accent-strong: #3d9bf0;
+  --accent-hover: #9ad2ff;
+  --on-accent: #06121f; /* text on an accent-colored button */
+  --accent-soft: rgba(124, 196, 255, 0.12);
+  --accent-line: rgba(124, 196, 255, 0.4);
+  --track: rgba(255, 255, 255, 0.18); /* slider and switch background */
+  --tick: rgba(255, 255, 255, 0.25);
+  --scrim: rgba(5, 8, 12, 0.6); /* dims the map behind pop-ups */
+  --attribution-bg: rgba(11, 15, 22, 0.6);
+  --search-clear-filter: invert(1) grayscale(1) brightness(1.4);
+  /* Map tiles: grayscale, then flip light/dark */
+  --basemap-filter: grayscale(1) invert(1) brightness(0.58) contrast(1.2);
+  /* Big button: "What should I do?" */
+  --cta-bg: linear-gradient(135deg, #ffffff, #cfe8ff);
+  --cta-text: #06121f;
+  --cta-icon: #3d9bf0;
+  --cta-glow: rgba(124, 196, 255, 0.35);
+  /* Guide and details card: a sheet with cards on it */
+  --sheet: #10151d;
+  --card: #18202b;
+  --card-border: rgba(255, 255, 255, 0.05);
+  --line: rgba(255, 255, 255, 0.08);
+  --icon-bg: rgba(255, 255, 255, 0.07);
+  --seg-bg: rgba(255, 255, 255, 0.06);
+  --seg-on: #2b3544;
+  --check-border: rgba(255, 255, 255, 0.4);
+  /* Risk colors for fills, and a readable text version of each */
   --risk-low: #3fb68b;
   --risk-medium: #f2b134;
   --risk-high: #e5484d;
+  --orange: #f08a3c;
+  --low-ink: #3fb68b;
+  --medium-ink: #f2b134;
+  --high-ink: #ff6b70;
+  --orange-ink: #f5a05e;
   --radius: 16px;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.25);
   --blur: saturate(1.4) blur(14px);
@@ -25,6 +59,48 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ----- Light mode (default): only the colors that differ ----- */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #e9ebee;
+  --panel: rgba(255, 255, 255, 0.88);
+  --panel-solid: #ffffff;
+  --panel-border: rgba(16, 24, 40, 0.08);
+  --panel-hover: rgba(16, 24, 40, 0.05);
+  --panel-press: #f2f3f5;
+  --text: #15171a;
+  --muted: #6b717b;
+  --accent: #2563eb;
+  --accent-strong: #2563eb;
+  --accent-hover: #1d4fd8;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(37, 99, 235, 0.08);
+  --accent-line: rgba(37, 99, 235, 0.3);
+  --track: rgba(16, 24, 40, 0.14);
+  --tick: rgba(16, 24, 40, 0.2);
+  --scrim: rgba(15, 18, 24, 0.35);
+  --attribution-bg: rgba(255, 255, 255, 0.8);
+  --search-clear-filter: none;
+  --basemap-filter: grayscale(1) brightness(1.03) contrast(0.9);
+  --cta-bg: #15171a;
+  --cta-text: #ffffff;
+  --cta-icon: #7cc4ff;
+  --cta-glow: rgba(16, 24, 40, 0.2);
+  --sheet: #f2f3f5;
+  --card: #ffffff;
+  --card-border: rgba(16, 24, 40, 0.04);
+  --line: #e7e9ec;
+  --icon-bg: #f2f3f5;
+  --seg-bg: #e5e7ea;
+  --seg-on: #ffffff;
+  --check-border: #c3c8cf;
+  --low-ink: #16825a;
+  --medium-ink: #a26300;
+  --high-ink: #d1343a;
+  --orange-ink: #c2540c;
+  --shadow: 0 8px 24px rgba(16, 24, 40, 0.1), 0 1px 3px rgba(16, 24, 40, 0.08);
 }
 
 * {
@@ -38,7 +114,8 @@ body {
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, 'Helvetica Neue', Arial, sans-serif;
+  font-family: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-feature-settings: 'cv11', 'ss01'; /* Inter's rounder digits and simpler letters */
   font-size: 16px; /* readable for all ages; never smaller than 13px below */
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
@@ -87,9 +164,9 @@ button {
   background: var(--bg);
 }
 
-/* Darken OpenStreetMap's bright tiles: grayscale, then flip light/dark. */
+/* Calm OpenStreetMap's busy tiles down (gray in light mode, dark in dark). */
 .basemap {
-  filter: grayscale(1) invert(1) brightness(0.58) contrast(1.2);
+  filter: var(--basemap-filter);
 }
 
 .map-canvas {
@@ -121,7 +198,7 @@ button {
   background: var(--bg);
 }
 .leaflet-control-attribution {
-  background: rgba(11, 15, 22, 0.6) !important;
+  background: var(--attribution-bg) !important;
   color: var(--muted) !important;
   font-size: 11px;
   border-radius: 6px 0 0 0;
@@ -183,6 +260,7 @@ button {
 .search {
   position: relative;
   flex: 1;
+  min-width: 0; /* let it shrink so the buttons beside it fit on small phones */
   display: flex;
   align-items: center;
   height: 48px;
@@ -191,8 +269,8 @@ button {
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 .search:focus-within {
-  border-color: rgba(124, 196, 255, 0.55);
-  box-shadow: var(--shadow), 0 0 0 3px rgba(124, 196, 255, 0.15);
+  border-color: var(--accent-line);
+  box-shadow: var(--shadow), 0 0 0 3px var(--accent-soft);
 }
 .search__icon {
   width: 20px;
@@ -214,7 +292,7 @@ button {
   color: var(--muted);
 }
 .search input::-webkit-search-cancel-button {
-  filter: invert(1) grayscale(1) brightness(1.4);
+  filter: var(--search-clear-filter);
 }
 .search__locate {
   flex: none;
@@ -280,10 +358,12 @@ button {
   font-size: 20px;
   font-weight: 700;
   color: var(--text);
+  display: grid;
+  place-items: center;
   transition: background 0.2s ease, transform 0.2s ease;
 }
 .icon-btn:hover {
-  background: rgba(40, 48, 62, 0.9);
+  background: var(--panel-press);
 }
 .icon-btn:active {
   transform: scale(0.94);
@@ -329,7 +409,7 @@ button {
   background: var(--panel-hover);
 }
 .layer-btn[aria-pressed='true'] {
-  color: #06121f;
+  color: var(--on-accent);
   background: var(--accent);
 }
 
@@ -357,7 +437,7 @@ button {
   width: 38px;
   height: 22px;
   border-radius: 11px;
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--track);
   transition: background 0.25s ease;
 }
 .toggle__thumb {
@@ -444,14 +524,14 @@ button {
   border: 0;
   border-radius: 50%;
   background: var(--accent);
-  color: #06121f;
+  color: var(--on-accent);
   display: grid;
   place-items: center;
-  box-shadow: 0 4px 14px rgba(124, 196, 255, 0.35);
+  box-shadow: 0 4px 14px var(--accent-line);
   transition: transform 0.2s var(--ease), background 0.2s ease;
 }
 .play-btn:hover {
-  background: #9ad2ff;
+  background: var(--accent-hover);
 }
 .play-btn:active {
   transform: scale(0.92);
@@ -508,7 +588,7 @@ button {
   position: absolute;
   white-space: nowrap;
   padding-left: 5px;
-  border-left: 1px solid rgba(255, 255, 255, 0.25);
+  border-left: 1px solid var(--tick);
 }
 .timeline__day--first {
   border-left: 0;
@@ -529,12 +609,12 @@ button {
 #time-slider::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 3px;
-  background: linear-gradient(90deg, var(--accent) var(--progress), rgba(255, 255, 255, 0.16) var(--progress));
+  background: linear-gradient(90deg, var(--accent) var(--progress), var(--track) var(--progress));
 }
 #time-slider::-moz-range-track {
   height: 6px;
   border-radius: 3px;
-  background: linear-gradient(90deg, var(--accent) var(--progress), rgba(255, 255, 255, 0.16) var(--progress));
+  background: linear-gradient(90deg, var(--accent) var(--progress), var(--track) var(--progress));
 }
 #time-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -544,7 +624,7 @@ button {
   border-radius: 50%;
   background: #fff;
   border: 0;
-  box-shadow: 0 0 0 4px rgba(124, 196, 255, 0.35), 0 2px 6px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 0 0 4px var(--accent-line), 0 2px 6px rgba(0, 0, 0, 0.3);
   transition: transform 0.15s ease;
 }
 #time-slider::-moz-range-thumb {
@@ -553,7 +633,7 @@ button {
   border-radius: 50%;
   background: #fff;
   border: 0;
-  box-shadow: 0 0 0 4px rgba(124, 196, 255, 0.35), 0 2px 6px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 0 0 4px var(--accent-line), 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 #time-slider:active::-webkit-slider-thumb {
   transform: scale(1.15);
@@ -629,13 +709,13 @@ button {
   border: 0;
   border-radius: 14px;
   background: var(--accent);
-  color: #06121f;
-  font-weight: 700;
+  color: var(--on-accent);
+  font-weight: 600;
   font-size: 16px;
   transition: background 0.2s ease, transform 0.15s ease;
 }
 .primary-btn:hover {
-  background: #9ad2ff;
+  background: var(--accent-hover);
 }
 .primary-btn:active {
   transform: scale(0.98);
@@ -666,9 +746,9 @@ button {
   border-radius: 50%;
   background: currentColor;
 }
-.risk-badge--low { color: var(--risk-low); background: rgba(63, 182, 139, 0.16); }
-.risk-badge--medium { color: var(--risk-medium); background: rgba(242, 177, 52, 0.16); }
-.risk-badge--high { color: var(--risk-high); background: rgba(229, 72, 77, 0.18); }
+.risk-badge--low { color: var(--low-ink); background: rgba(63, 182, 139, 0.16); }
+.risk-badge--medium { color: var(--medium-ink); background: rgba(242, 177, 52, 0.18); }
+.risk-badge--high { color: var(--high-ink); background: rgba(229, 72, 77, 0.16); }
 
 /* ---------- Details card (phone: bottom sheet) ---------- */
 
@@ -679,8 +759,8 @@ button {
   right: 0;
   bottom: 0;
   padding: 18px 18px calc(18px + var(--safe-bottom));
-  border-radius: 22px 22px 0 0;
-  background: rgba(17, 22, 31, 0.95);
+  border-radius: 24px 24px 0 0;
+  background: var(--sheet);
   animation: sheet-up 0.35s var(--ease);
 }
 @keyframes sheet-up {
@@ -694,13 +774,18 @@ button {
   height: 40px;
   border: 0;
   border-radius: 50%;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  transition: background 0.2s ease;
+}
+.info-card__close:hover {
   background: var(--panel-hover);
-  font-size: 24px;
-  line-height: 1;
 }
 .info-card__place {
-  font-size: 19px;
+  font-size: 22px;
   font-weight: 700;
+  letter-spacing: -0.02em;
   padding-right: 44px;
 }
 .info-card__time {
@@ -720,19 +805,28 @@ button {
   margin: 0 0 14px;
 }
 .info-card__stats div {
-  padding: 10px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--card-border);
 }
 .info-card__stats dt {
-  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
   color: var(--muted);
-  margin-bottom: 4px;
+  margin-bottom: 6px;
+}
+.info-card__stats dt .icon {
+  color: var(--text);
 }
 .info-card__stats dd {
   margin: 0;
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
 }
 .info-card__actions {
   display: grid;
@@ -742,16 +836,16 @@ button {
 .secondary-btn {
   width: 100%;
   min-height: 44px;
-  border: 1px solid rgba(124, 196, 255, 0.4);
+  border: 0;
   border-radius: 14px;
-  background: transparent;
+  background: var(--accent-soft);
   color: var(--accent);
-  font-weight: 700;
+  font-weight: 600;
   font-size: 15px;
   transition: background 0.2s ease;
 }
 .secondary-btn:hover {
-  background: rgba(124, 196, 255, 0.1);
+  background: var(--accent-line);
 }
 
 /* ---------- "What should I do?" button ---------- */
@@ -765,21 +859,21 @@ button {
   padding: 0 20px 0 14px;
   border: 0;
   border-radius: 24px;
-  background: linear-gradient(135deg, #ffffff, #cfe8ff);
-  color: #06121f;
+  background: var(--cta-bg);
+  color: var(--cta-text);
   font-size: 16px;
-  font-weight: 800;
+  font-weight: 650;
   white-space: nowrap;
-  box-shadow: 0 6px 20px rgba(124, 196, 255, 0.35), var(--shadow);
+  box-shadow: 0 6px 20px var(--cta-glow), var(--shadow);
   transition: transform 0.2s var(--ease), box-shadow 0.2s ease;
 }
 .guide-btn svg {
   width: 24px;
   height: 24px;
-  color: var(--accent-strong);
+  color: var(--cta-icon);
 }
 .guide-btn:hover {
-  box-shadow: 0 8px 26px rgba(124, 196, 255, 0.5), var(--shadow);
+  box-shadow: 0 8px 26px var(--cta-glow), var(--shadow);
 }
 .guide-btn:active {
   transform: scale(0.96);
@@ -804,7 +898,7 @@ button {
   box-shadow: 0 0 0 2px #fff;
   animation: alert-pulse 1.6s ease-in-out infinite;
 }
-.guide-btn[data-alert='watch'] .guide-btn__alert { background: #f08a3c; }
+.guide-btn[data-alert='watch'] .guide-btn__alert { background: var(--orange); }
 .guide-btn[data-alert='advisory'] .guide-btn__alert { background: var(--risk-medium); color: #06121f; }
 .guide-btn[data-alert='other'] .guide-btn__alert { background: var(--accent-strong); }
 @keyframes alert-pulse {
@@ -819,14 +913,14 @@ button {
   width: 100%;
   margin: 0 0 12px;
   padding: 10px 12px;
-  border: 1px solid rgba(229, 72, 77, 0.6);
+  border: 1px solid rgba(229, 72, 77, 0.5);
   border-radius: 14px;
-  background: rgba(229, 72, 77, 0.18);
+  background: rgba(229, 72, 77, 0.12);
   text-align: left;
 }
 .alert-strip[data-tier='watch'] { border-color: rgba(240, 138, 60, 0.6); background: rgba(240, 138, 60, 0.16); }
 .alert-strip[data-tier='advisory'] { border-color: rgba(242, 177, 52, 0.6); background: rgba(242, 177, 52, 0.14); }
-.alert-strip[data-tier='other'] { border-color: rgba(124, 196, 255, 0.5); background: rgba(124, 196, 255, 0.12); }
+.alert-strip[data-tier='other'] { border-color: var(--accent-line); background: var(--accent-soft); }
 .alert-strip__icon {
   flex: none;
   display: grid;
@@ -838,7 +932,7 @@ button {
   color: #fff;
   font-weight: 900;
 }
-.alert-strip[data-tier='watch'] .alert-strip__icon { background: #f08a3c; }
+.alert-strip[data-tier='watch'] .alert-strip__icon { background: var(--orange); }
 .alert-strip[data-tier='advisory'] .alert-strip__icon { background: var(--risk-medium); color: #06121f; }
 .alert-strip[data-tier='other'] .alert-strip__icon { background: var(--accent-strong); }
 .alert-strip__text {
@@ -860,186 +954,315 @@ button {
   color: var(--text);
 }
 
-/* ---------- Guide panel (phone: tall bottom sheet) ---------- */
+/* ---------- Guide (phone: full-height sheet; computers: centered window) ----------
+   A light gray "sheet" holding white cards, in the style of modern weather
+   dashboards. In dark mode the same variables give dark cards instead. */
 
 .guide {
   position: fixed;
+  inset: 0;
   z-index: 1060;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  max-height: 88vh;
-  max-height: 88dvh;
+  display: flex;
+  align-items: flex-end;
+  background: var(--scrim);
+  animation: fade-in 0.25s ease;
+}
+.guide__dialog {
   display: flex;
   flex-direction: column;
-  border-radius: 22px 22px 0 0;
-  background: rgba(17, 22, 31, 0.97);
-  border: 1px solid var(--panel-border);
+  width: 100%;
+  height: calc(100% - 12px - var(--safe-top));
+  overflow: hidden;
+  border-radius: 24px 24px 0 0;
+  background: var(--sheet);
+  color: var(--text);
   box-shadow: var(--shadow);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
   animation: sheet-up 0.35s var(--ease);
 }
 .guide__head {
   position: relative;
-  padding: 16px 60px 10px 18px;
-  border-bottom: 1px solid var(--panel-border);
+  flex: none;
+  padding: 22px 64px 8px 20px;
 }
-.guide__eyebrow {
-  font-size: 13px;
+.guide__head h2 {
+  margin: 0;
+  font-size: 28px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--accent);
+  letter-spacing: -0.025em;
+  line-height: 1.15;
 }
 .guide__place {
-  margin: 2px 0 0;
-  font-size: 20px;
+  margin: 4px 0 0;
+  font-size: 16px;
+  color: var(--muted);
+}
+.g-close {
+  position: absolute;
+  top: 16px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  transition: background 0.2s ease;
+}
+.g-close:hover {
+  background: var(--panel-hover);
 }
 .guide__scroll {
+  flex: 1;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 14px 18px calc(18px + var(--safe-bottom));
-}
-.guide__summary {
-  padding: 14px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.05);
-}
-.guide__headline {
-  margin: 10px 0 8px;
-  font-size: 18px;
-  font-weight: 650;
-  line-height: 1.4;
-}
-.guide__facts {
-  margin: 0 0 10px;
-  padding-left: 18px;
-  color: var(--muted);
-  font-size: 15px;
-  line-height: 1.55;
+  padding: 10px 16px calc(28px + var(--safe-bottom));
 }
 
-/* Severity badge (our estimate) */
+/* Shared pieces */
+.g-card {
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px solid var(--card-border);
+}
+.g-muted {
+  color: var(--muted);
+}
+.g-section {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 28px 4px 12px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.g-section .g-muted {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.icon {
+  flex: none;
+}
+
+/* Situation card */
+.g-status {
+  padding: 16px 18px 18px;
+}
+.g-status__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+.g-status__headline {
+  margin: 12px 0 0;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
 .sev-badge {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 12px;
+  gap: 7px;
+  padding: 5px 11px;
   border-radius: 999px;
-  font-weight: 800;
-  font-size: 15px;
+  font-weight: 650;
+  font-size: 14px;
 }
 .sev-badge::before {
   content: '';
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: currentColor;
 }
-.sev-badge--calm { color: var(--risk-low); background: rgba(63, 182, 139, 0.16); }
-.sev-badge--caution { color: var(--risk-medium); background: rgba(242, 177, 52, 0.16); }
-.sev-badge--serious { color: #f08a3c; background: rgba(240, 138, 60, 0.18); }
-.sev-badge--dangerous { color: #ff6b8a; background: rgba(229, 72, 77, 0.22); }
+.sev-badge--calm { color: var(--low-ink); background: rgba(63, 182, 139, 0.14); }
+.sev-badge--caution { color: var(--medium-ink); background: rgba(242, 177, 52, 0.18); }
+.sev-badge--serious { color: var(--orange-ink); background: rgba(240, 138, 60, 0.16); }
+.sev-badge--dangerous { color: var(--high-ink); background: rgba(229, 72, 77, 0.16); }
 
-/* 48-hour chart */
-.guide__chart svg {
-  display: block;
-  width: 100%;
-  height: auto;
-  overflow: visible;
+/* Number tiles with hour-by-hour bars */
+.g-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
-.chart-snow { fill: #a9dcff; }
-.chart-ice { fill: rgba(120, 230, 255, 0.45); stroke: #78e6ff; stroke-width: 0.6; }
-.chart-temp { fill: none; stroke: #f2b134; stroke-width: 1.6; stroke-linejoin: round; }
-.chart-freeze { stroke: rgba(255, 255, 255, 0.45); stroke-width: 1; stroke-dasharray: 4 3; }
-.chart-day { stroke: rgba(255, 255, 255, 0.18); stroke-width: 1; }
-.chart-label { fill: var(--muted); font-size: 11px; }
-.chart-label--end { text-anchor: end; }
-.chart-key {
+.g-tile {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-top: 6px;
-  font-size: 13px;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 14px 10px;
+}
+.g-tile__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.g-tile__label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--muted);
 }
-.chart-key i {
-  display: inline-block;
-  width: 12px;
-  height: 10px;
-  margin-right: 5px;
-  border-radius: 2px;
+.g-tile__label .icon {
+  color: var(--text);
 }
-.key-snow { background: #a9dcff; }
-.key-ice { background: rgba(120, 230, 255, 0.45); border: 1px solid #78e6ff; }
-.key-temp { height: 2px !important; vertical-align: 3px; background: #f2b134; }
+.g-tile__value {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.g-bars {
+  display: block;
+  width: 100%;
+  height: 34px;
+  margin-top: auto; /* bars line up across a row even if a label wraps */
+}
+.g-tile__axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+/* Phones: tiles are narrow, so only "Now" and the last hour */
+.g-tile__axis span:nth-child(2) {
+  display: none;
+}
 
-/* NWS alerts */
-.guide__alerts {
-  margin: 12px 0 0;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.05);
+/* Day-by-day table */
+.g-days {
+  overflow-x: auto;
+  padding: 6px 0;
+}
+.g-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.g-table th,
+.g-table td {
+  padding: 9px 16px;
+  text-align: left;
+  font-weight: 500;
+}
+.g-table thead th strong {
+  display: block;
+  font-weight: 600;
+}
+.g-table thead th span {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.g-table tbody th {
+  color: var(--muted);
+  font-weight: 400;
+  /* Row names stay put while the days scroll sideways */
+  position: sticky;
+  left: 0;
+  background: var(--card);
+}
+.g-table td,
+.g-table thead th + th {
+  border-left: 1px solid var(--line);
+}
+.g-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.g-level i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+/* Official alerts */
+.g-alerts {
+  display: grid;
+  gap: 10px;
+}
+.g-alert {
+  padding: 14px 16px;
   font-size: 15px;
   line-height: 1.45;
 }
-.guide__alerts.is-loading {
-  color: var(--muted);
+.g-alert p {
+  margin: 6px 0 0;
 }
-.guide__alerts.is-clear::before {
-  content: '✓ ';
-  color: var(--risk-low);
-  font-weight: 800;
-}
-.guide__alerts a {
+.g-alert a,
+.g-link {
   color: var(--accent);
   font-weight: 600;
+  text-decoration: none;
 }
-.guide__alerts-title {
+.g-link {
+  justify-self: start;
+  padding: 2px 4px;
+  font-size: 15px;
+}
+.g-alert__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 13px;
-  font-weight: 700;
-  color: var(--muted);
-  margin-bottom: 8px;
 }
-.alert {
-  margin-bottom: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border-left: 4px solid #7cc4ff;
-  background: rgba(255, 255, 255, 0.04);
+.g-alert__event {
+  display: block;
+  margin-top: 10px;
+  font-size: 17px;
+  font-weight: 650;
 }
-.alert--warning { border-left-color: var(--risk-high); }
-.alert--watch { border-left-color: #f08a3c; }
-.alert--advisory { border-left-color: var(--risk-medium); }
-.alert .tier {
-  margin-bottom: 4px;
+/* Colored edge by level */
+.g-alert--warning { box-shadow: inset 4px 0 0 var(--risk-high); }
+.g-alert--watch { box-shadow: inset 4px 0 0 var(--orange); }
+.g-alert--advisory { box-shadow: inset 4px 0 0 var(--risk-medium); }
+.g-alert--other { box-shadow: inset 4px 0 0 var(--accent); }
+.g-alert--clear {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
-.alert__meaning {
-  color: var(--muted);
+.g-alert--clear .icon {
+  color: var(--risk-low);
 }
 
 /* Alert level chips: Warning (red), Watch (orange), Advisory (yellow) */
 .tier {
   display: inline-block;
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+  font-weight: 650;
   color: #06121f;
   background: #7cc4ff;
 }
 .tier--warning { background: var(--risk-high); color: #fff; }
-.tier--watch { background: #f08a3c; }
+.tier--watch { background: var(--orange); }
 .tier--advisory { background: var(--risk-medium); }
 .tier-key {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin: 8px 2px 0;
+  margin: 10px 4px 0;
   font-size: 13px;
   color: var(--muted);
 }
@@ -1047,131 +1270,117 @@ button {
   margin-left: 8px;
 }
 
-/* "I need help with..." cards (open and close on tap) */
-.help-list {
-  display: grid;
-  gap: 8px;
+/* "I need help with..." list: rows that open on tap */
+.g-row + .g-row {
+  border-top: 1px solid var(--line);
 }
-.help-card {
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--panel-border);
-}
-.help-card summary {
+.g-row summary {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 52px;
+  gap: 12px;
+  min-height: 62px;
   padding: 0 14px;
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   list-style: none;
 }
-.help-card summary::-webkit-details-marker {
+.g-row summary::-webkit-details-marker {
   display: none;
 }
-.help-card summary::after {
-  content: '›';
+.g-row__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--icon-bg);
+}
+.g-row__chevron {
   margin-left: auto;
-  font-size: 22px;
   color: var(--muted);
   transition: transform 0.2s var(--ease);
 }
-.help-card[open] summary::after {
+.g-row[open] .g-row__chevron {
   transform: rotate(90deg);
 }
-.help-card__icon {
-  font-size: 22px;
+.g-row__body {
+  padding: 0 16px 16px 64px;
 }
-.help-card__steps {
+.g-steps {
   margin: 0;
-  padding: 0 16px 4px 34px;
+  padding-left: 18px;
   font-size: 15px;
   line-height: 1.5;
 }
-.help-card__steps li {
+.g-steps li {
   margin-bottom: 8px;
 }
-.help-card__steps .tip-source {
-  margin: 0;
+.g-steps .tip-source {
+  display: block;
+  margin: 2px 0 0;
 }
-.help-card__actions {
+.g-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 4px 14px 14px;
+  margin-top: 10px;
 }
-.help-action {
+.g-btn {
   display: inline-flex;
   align-items: center;
   min-height: 40px;
   padding: 0 14px;
-  border: 1px solid rgba(124, 196, 255, 0.4);
+  border: 0;
   border-radius: 12px;
-  background: rgba(124, 196, 255, 0.1);
+  background: var(--accent-soft);
   color: var(--accent);
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
   text-decoration: none;
 }
-.help-action--urgent {
-  border-color: rgba(229, 72, 77, 0.6);
-  background: rgba(229, 72, 77, 0.2);
+.g-btn--urgent {
+  background: var(--risk-high);
   color: #fff;
 }
-.alert strong {
-  display: block;
-  font-size: 16px;
-}
-.alert__until {
-  font-size: 13px;
-  color: var(--muted);
-}
-.alert p {
-  margin: 6px 0 0;
-  font-size: 14px;
-}
 
-/* Checklist */
-.guide__section-title {
-  margin: 20px 0 10px;
-  font-size: 18px;
-}
+/* Checklist: tabs (iPhone-style segmented control) and round checkboxes */
 .segmented {
   display: flex;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.06);
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--seg-bg);
 }
 .segmented--small {
   margin-top: 8px;
 }
 .seg-btn {
   flex: 1 1 auto;
-  white-space: nowrap;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 40px;
+  min-height: 38px;
   padding: 0 6px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 9px;
   background: transparent;
   color: var(--muted);
-  font-weight: 700;
   font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
   transition: background 0.2s ease, color 0.2s ease;
 }
 .segmented--small .seg-btn {
-  min-height: 34px;
+  min-height: 32px;
   font-size: 14px;
 }
 .seg-btn[aria-selected='true'] {
-  background: var(--accent);
-  color: #06121f;
+  background: var(--seg-on);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.12);
 }
 .now-dot {
   padding: 1px 6px;
@@ -1179,32 +1388,33 @@ button {
   background: var(--risk-high);
   color: #fff;
   font-size: 11px;
-  font-weight: 800;
-  text-transform: uppercase;
+  font-weight: 700;
 }
-.guide__note {
-  margin: 12px 0 4px;
+.g-note {
+  margin: 14px 4px 10px;
   font-size: 14px;
   color: var(--muted);
 }
 .checklist {
   margin: 0;
-  padding: 0;
+  padding: 0 16px;
   list-style: none;
 }
 .checklist li {
-  padding: 10px 0;
-  border-bottom: 1px solid var(--panel-border);
+  padding: 14px 0;
+}
+.checklist li + li {
+  border-top: 1px solid var(--line);
 }
 .checklist label {
   display: grid;
   grid-template-columns: 26px 1fr;
-  gap: 10px;
+  gap: 12px;
   align-items: start;
   line-height: 1.45;
   cursor: pointer;
 }
-/* Round checkboxes: we hide the browser's square box and draw a circle,
+/* Round checkboxes: hide the browser's square box and draw a circle,
    with a tick that appears when checked. */
 .checklist input {
   -webkit-appearance: none;
@@ -1214,7 +1424,7 @@ button {
   width: 24px;
   height: 24px;
   margin: 0;
-  border: 2px solid rgba(255, 255, 255, 0.45);
+  border: 2px solid var(--check-border);
   border-radius: 50%;
   background: transparent;
   cursor: pointer;
@@ -1225,7 +1435,7 @@ button {
   width: 6px;
   height: 11px;
   margin-top: -2px;
-  border: solid #06121f;
+  border: solid #fff;
   border-width: 0 2.5px 2.5px 0;
   transform: rotate(45deg) scale(0);
   transition: transform 0.2s var(--ease);
@@ -1243,7 +1453,7 @@ button {
 .checklist input:checked + span {
   color: var(--muted);
   text-decoration: line-through;
-  text-decoration-color: rgba(255, 255, 255, 0.3);
+  text-decoration-color: var(--check-border);
 }
 .tip-source {
   display: inline-block;
@@ -1252,42 +1462,66 @@ button {
   color: var(--accent);
   text-decoration: none;
 }
+.checklist .tip-source {
+  display: block;
+  margin: 4px 0 0;
+}
 .tip-source::before {
   content: 'Source: ';
   color: var(--muted);
 }
 
 /* Emergency numbers */
-.guide__emergency {
+.g-calls {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 16px;
+  grid-template-columns: 1fr; /* stacked on phones, side by side on computers */
+  gap: 10px;
+  margin-top: 28px;
 }
-.call-btn {
+.g-call {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 12px;
-  border-radius: 14px;
-  background: rgba(124, 196, 255, 0.12);
-  border: 1px solid rgba(124, 196, 255, 0.3);
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
   color: var(--text);
   text-decoration: none;
+  line-height: 1.3;
 }
-.call-btn strong {
-  font-size: 17px;
+.g-call strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 650;
 }
-.call-btn span {
+.g-call strong + span {
+  display: block;
   font-size: 13px;
   color: var(--muted);
 }
-.call-btn--911 {
-  background: rgba(229, 72, 77, 0.16);
-  border-color: rgba(229, 72, 77, 0.5);
-}
-.guide__sources a {
+.g-call__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--accent-soft);
   color: var(--accent);
+}
+.g-call--911 .g-call__icon {
+  background: var(--risk-high);
+  color: #fff;
+}
+.g-footer {
+  margin: 14px 4px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.g-footer + .g-footer {
+  margin-top: 4px;
+}
+.g-footer a {
+  color: var(--muted);
 }
 
 /* ---------- Road popups (Leaflet) ---------- */
@@ -1341,21 +1575,23 @@ button {
   display: grid;
   place-items: center;
   padding: 16px;
-  background: rgba(5, 8, 12, 0.6);
+  background: var(--scrim);
   animation: fade-in 0.3s ease;
 }
 .welcome__card {
   width: min(440px, 100%);
   padding: 24px;
   border-radius: 22px;
-  background: var(--panel-solid);
+  background: var(--sheet);
   border: 1px solid var(--panel-border);
   box-shadow: var(--shadow);
   animation: pop-in 0.4s var(--ease);
 }
 .welcome h2 {
-  margin: 0 0 14px;
-  font-size: 23px;
+  margin: 0 0 16px;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 .welcome__steps {
   margin: 0;
@@ -1377,9 +1613,8 @@ button {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: rgba(124, 196, 255, 0.15);
+  background: var(--accent-soft);
   color: var(--accent);
-  font-size: 13px;
 }
 .dot {
   width: 28px;
@@ -1523,7 +1758,7 @@ button {
     backdrop-filter: var(--blur);
   }
   .leaflet-control-zoom a:hover {
-    background: rgba(40, 48, 62, 0.9) !important;
+    background: var(--panel-press) !important;
   }
 
   /* "What should I do?" sits under the search bar */
@@ -1532,19 +1767,40 @@ button {
     top: 76px;
     left: 16px;
   }
-  .guide-open .guide-btn {
-    visibility: hidden;
-  }
-  /* Guide: tall panel on the left, above the timeline */
+  /* Guide: a large window in the middle of the screen */
   .guide {
-    left: 16px;
-    right: auto;
-    top: 76px;
-    bottom: 128px; /* clears the timeline */
-    width: 400px;
-    max-height: none;
-    border-radius: var(--radius);
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .guide__dialog {
+    width: min(960px, 100%);
+    height: min(900px, 100%);
+    border-radius: 26px;
     animation: pop-in 0.3s var(--ease);
+  }
+  .guide__head {
+    padding: 30px 76px 6px 32px;
+  }
+  .guide__head h2 {
+    font-size: 32px;
+  }
+  .g-close {
+    top: 24px;
+    right: 22px;
+  }
+  .guide__scroll {
+    padding: 12px 32px 32px;
+  }
+  .g-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .g-tile__axis span:nth-child(2) {
+    display: inline;
+  }
+  .g-calls {
+    grid-template-columns: 1fr 1fr;
   }
 
   /* Details: floating card under the guide button */

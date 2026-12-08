@@ -5,6 +5,7 @@
 // Same rule as advice.ts: every safety step names an official source.
 // Steps without a source are practical app tips, not safety advice.
 
+import type { IconName } from '../ui/icons';
 import type { SourceId } from './advice';
 
 export interface HelpStep {
@@ -21,7 +22,7 @@ export interface HelpAction {
 export interface HelpTopic {
   id: string;
   title: string;
-  icon: string; // a single emoji shown next to the title
+  icon: IconName; // line icon shown next to the title (see ui/icons.ts)
   steps: HelpStep[];
   actions: HelpAction[];
   /** Show a "go to the Get ready checklist" button. */
@@ -35,7 +36,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   {
     id: 'storm',
     title: 'A storm is coming',
-    icon: '🌨️',
+    icon: 'cloudSnow',
     steps: [
       { text: 'A watch means get ready: dangerous winter weather is possible. A warning means take action: it is happening now or about to.', source: 'nwsAlerts' },
       { text: 'Gather supplies to stay home for several days without power: water, food, medicines, flashlights, blankets and charged power banks.', source: 'ready' },
@@ -47,7 +48,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   {
     id: 'power',
     title: 'I lost power or heat',
-    icon: '🔌',
+    icon: 'power',
     steps: [
       { text: 'Report the outage to your power company. Their number is usually on your bill.' },
       { text: 'If it is very cold inside, go to a community place with power, such as a warming center.', source: 'readyPower' },
@@ -62,7 +63,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   {
     id: 'warm',
     title: 'I need somewhere warm',
-    icon: '🏠',
+    icon: 'house',
     steps: [
       { text: 'Call 211 to find warming centers and overnight shelters near you.', source: 'info211' },
       { text: 'Check with local officials about heating locations open near you.', source: 'readyPower' },
@@ -73,7 +74,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   {
     id: 'driving',
     title: 'I need to drive, or I’m stuck',
-    icon: '🚗',
+    icon: 'car',
     steps: [
       { text: 'Stay off the roads if you can.', source: 'ready' },
       { text: 'Before you leave, check official road conditions (511NY in New York, or your state’s 511 service).' },
@@ -90,7 +91,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   {
     id: 'cold',
     title: 'Someone may be dangerously cold',
-    icon: '🥶',
+    icon: 'cold',
     steps: [
       { text: 'Warning signs: shivering, exhaustion, confusion, fumbling hands, memory loss, slurred speech or drowsiness. Babies may have bright red, cold skin and very low energy.', source: 'cdc' },
       { text: 'Hypothermia is a medical emergency. Get medical help as soon as possible, and right away if their temperature is below 95°F.', source: 'cdc' },

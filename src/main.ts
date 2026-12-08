@@ -11,6 +11,7 @@
 
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import '@fontsource-variable/inter'; // the app's font, bundled (no Google Fonts call)
 import './style.css';
 
 import { LOWER_48_BOUNDS, isOnLand } from './geo/usLand';
@@ -24,6 +25,8 @@ import { fetchAlerts } from './guidance/alerts';
 import { setAlertIndicator, setupAlertIndicator } from './ui/alertIndicator';
 import { getElement } from './ui/dom';
 import { hideGuide, isGuideOpen, setupGuide, showGuide } from './ui/guide';
+import { fillIcons } from './ui/icons';
+import { setupThemeToggle } from './ui/theme';
 import { hideInfoCard, isInfoCardOpen, setupInfoCard, showInfoCard } from './ui/infoCard';
 import { renderLegend } from './ui/legend';
 import { setupSearch } from './ui/search';
@@ -62,7 +65,12 @@ const map = L.map('map', {
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 map.attributionControl.setPrefix(false);
 
-// Street map underneath. CSS (.basemap) darkens it so the colors pop.
+// Line icons named in index.html (data-icon="..."), and the light/dark switch.
+fillIcons();
+setupThemeToggle();
+
+// Street map underneath. CSS (.basemap) turns it gray (light mode) or
+// dark (dark mode) so the weather colors pop.
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
   className: 'basemap',
@@ -262,7 +270,8 @@ function openGuide(): void {
     return;
   }
   hideInfoCard();
-  showGuide(place.name, place.latlng.lat, place.latlng.lng, pointSeries(fc, place.latlng.lat, place.latlng.lng));
+  const { lat, lng } = place.latlng;
+  showGuide(place.name, lat, lng, pointSeries(fc, lat, lng), fc.fetchedAt);
 }
 
 function formatLatLon(latlng: L.LatLng): string {
