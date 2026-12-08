@@ -4,16 +4,16 @@
     <meta charset="UTF-8" />
     <!-- viewport-fit=cover lets the map reach under the iPhone notch area -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#e9ebee" />
+    <meta name="theme-color" content="#0b0f16" />
     <meta name="description" content="Watch winter storms move, see which roads may ice up, and get a checklist for what to do before, during and after." />
     <title>Winter Road Ice Planner</title>
-    <!-- Pick light or dark mode before the page draws (no flash). Light is
+    <!-- Pick light or dark mode before the page draws (no flash). Dark is
          the default; src/ui/theme.ts runs the toggle and saves the choice. -->
     <script>
       try {
-        document.documentElement.dataset.theme = localStorage.getItem('theme-v1') === 'dark' ? 'dark' : 'light';
+        document.documentElement.dataset.theme = localStorage.getItem('theme-v1') === 'light' ? 'light' : 'dark';
       } catch (e) {
-        document.documentElement.dataset.theme = 'light';
+        document.documentElement.dataset.theme = 'dark';
       }
     </script>
   </head>
@@ -34,7 +34,7 @@
         </button>
         <ul id="search-results" class="search__results" role="listbox" hidden></ul>
       </div>
-      <button id="theme-btn" class="icon-btn" type="button" aria-label="Switch to dark mode"></button>
+      <button id="theme-btn" class="icon-btn" type="button" aria-label="Switch to light mode"></button>
       <button id="help-btn" class="icon-btn" type="button" aria-label="How to use this map" title="How to use this map">?</button>
     </header>
 

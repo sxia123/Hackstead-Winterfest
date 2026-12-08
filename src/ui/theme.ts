@@ -6,7 +6,7 @@
 //
 // A tiny script in index.html sets the attribute before the page draws, so
 // there's no flash of the wrong colors. This file runs the toggle button
-// and remembers the choice on this device.
+// and remembers the choice on this device. Dark is the default.
 
 import { getElement } from './dom';
 import { icon } from './icons';
@@ -21,7 +21,7 @@ const BAR_COLOR: Record<Theme, string> = { light: '#e9ebee', dark: '#0b0f16' };
 const button = getElement('theme-btn', HTMLButtonElement);
 
 export function currentTheme(): Theme {
-  return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 }
 
 export function setupThemeToggle(): void {
