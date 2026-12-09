@@ -86,15 +86,18 @@
 
         <div class="salt-calc__meta-bar">
           <div id="salt-risk-counts" class="salt-calc__counts"></div>
-          <details class="salt-calc__procedure">
-            <summary>DOT rules</summary>
-            <dl class="salt-calc__proc-list">
-              <div><dt>Brine / pre-treat</dt><dd id="proc-brine"></dd></div>
-              <div><dt>Cold cutoff</dt><dd id="proc-cold"></dd></div>
-              <div><dt>Priority</dt><dd id="proc-priority"></dd></div>
-            </dl>
-            <p class="fineprint" id="proc-source"></p>
-          </details>
+          <div class="salt-calc__meta-links">
+            <button id="salt-export-btn" class="salt-calc__export-btn" type="button" title="Download route and dispatch salt matrix (CSV)">Export CSV</button>
+            <details class="salt-calc__procedure">
+              <summary>DOT rules</summary>
+              <dl class="salt-calc__proc-list">
+                <div><dt>Brine / pre-treat</dt><dd id="proc-brine"></dd></div>
+                <div><dt>Cold cutoff</dt><dd id="proc-cold"></dd></div>
+                <div><dt>Priority</dt><dd id="proc-priority"></dd></div>
+              </dl>
+              <p class="fineprint" id="proc-source"></p>
+            </details>
+          </div>
         </div>
 
         <div class="salt-calc__filters" role="tablist" aria-label="Filter roads">

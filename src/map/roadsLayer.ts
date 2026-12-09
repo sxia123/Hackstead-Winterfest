@@ -76,6 +76,7 @@ export interface AreaSaltSummary {
   totalSaltKg: number;
   procedure: StateProcedure;
   method: SaltMethod;
+  forecastTime: Date;
   items: RoadCalculation[];
 }
 
@@ -321,6 +322,7 @@ export class RoadsLayer {
 
     items.sort((a, b) => b.priorityScore - a.priorityScore);
 
+    const hIdx = Math.max(0, Math.min(fc.times.length - 1, Math.round(hour)));
     return {
       counts,
       roadsCount: items.length,
@@ -332,6 +334,7 @@ export class RoadsLayer {
       totalSaltKg,
       procedure,
       method: options.method,
+      forecastTime: fc.times[hIdx] ?? new Date(),
       items,
     };
   }

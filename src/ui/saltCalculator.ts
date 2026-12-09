@@ -4,12 +4,14 @@
 // - Lists each road by treatment priority with its rate, length, lanes & load.
 
 import { escapeHtml } from '../map/roadsLayer';
+import { exportDispatchMatrixCsv } from './exportMatrix';
 import { renderRoadBadgeHtml } from './roadBadge';
 import type { AreaSaltSummary, RoadCalculation } from '../map/roadsLayer';
 import { RISK_LEVELS } from '../weather/risk';
 import { ALL_STATES } from '../weather/saltCharts';
 import type { SaltMethod } from '../weather/saltCharts';
 import { getElement } from './dom';
+import { showToast } from './toast';
 
 type RoadFilter = 'all' | 'treat' | 'high' | 'hazard';
 
@@ -27,6 +29,7 @@ const totalTonsEl = getElement('salt-total-tons', HTMLElement);
 const totalSubEl = getElement('salt-total-sub', HTMLSpanElement);
 const fullTownBtn = getElement('salt-full-town-btn', HTMLButtonElement);
 const riskCountsEl = getElement('salt-risk-counts', HTMLDivElement);
+const exportBtn = getElement('salt-export-btn', HTMLButtonElement);
 const procBrineEl = getElement('proc-brine', HTMLElement);
 const procColdEl = getElement('proc-cold', HTMLElement);
 const procPriorityEl = getElement('proc-priority', HTMLElement);
@@ -35,6 +38,7 @@ const roadListEl = getElement('salt-road-list', HTMLUListElement);
 
 let activeFilter: RoadFilter = 'all';
 let lastSummary: AreaSaltSummary | null = null;
+let lastAreaLabel = 'Current view';
 
 export interface SaltCalculatorCallbacks {
   onMethodChange: (method: SaltMethod) => void;
@@ -84,6 +88,11 @@ export function setupSaltCalculator(callbacks: SaltCalculatorCallbacks): void {
   townBtn.addEventListener('click', () => callbacks.onFullTown());
   fullTownBtn.addEventListener('click', () => callbacks.onFullTown());
   refreshBtn.addEventListener('click', () => callbacks.onRefresh());
+  exportBtn.addEventListener('click', () => {
+    if (!lastSummary) return;
+    exportDispatchMatrixCsv(lastSummary, lastAreaLabel);
+    showToast(`Exported ${lastSummary.roadsCount} roads to dispatch CSV.`, { durationMs: 3000 });
+  });
 
   toggleBtn.addEventListener('click', () => {
     const collapsed = panel.classList.toggle('is-collapsed');
@@ -115,14 +124,17 @@ export function showSaltCalculator(
   scope: AreaScopeInfo = { mode: 'view' }
 ): void {
   lastSummary = summary;
+  lastAreaLabel = scope.mode === 'town' && scope.townName ? scope.townName : 'Current view';
   panel.hidden = false;
 
   // Keep dropdown synced: show auto-detected state when not overridden, or the override.
   stateSelect.value = stateOverride ?? summary.procedure.code;
-  agencyEl.textContent =
+  const agencyLabel =
     scope.mode === 'town' && scope.townName
       ? `${summary.procedure.agency} · ${scope.townName}`
       : summary.procedure.agency;
+  agencyEl.textContent = agencyLabel;
+  agencyEl.title = agencyLabel;
   townBtn.hidden = scope.mode === 'town';
   fullTownBtn.hidden = scope.mode === 'town';
 

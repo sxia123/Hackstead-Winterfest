@@ -69,11 +69,11 @@ export class SnowCanvas {
     else this.stop();
   }
 
-  /** Stop and hide, e.g. while the map is zooming. */
+  /** Stop and hide immediately, e.g. while the map is zooming. */
   stop(): void {
     cancelAnimationFrame(this.frameId);
     this.frameId = 0;
-    this.canvas.classList.add('is-hidden');
+    this.canvas.classList.add('is-hidden', 'no-transition');
   }
 
   /** New map view: resize, size the particle pool, restart. */
@@ -174,6 +174,7 @@ export class SnowCanvas {
     if (!this.enabled || !this.view) return;
     if (this.snowCount + this.iceCount === 0) return;
     this.canvas.classList.remove('is-hidden');
+    requestAnimationFrame(() => this.canvas.classList.remove('no-transition'));
     if (this.reducedMotion) {
       this.drawFrame(false); // one still picture, no movement
       return;

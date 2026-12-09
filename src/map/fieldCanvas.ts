@@ -28,9 +28,9 @@ export class FieldCanvas {
     this.canvases = [makeCanvas(pane), makeCanvas(pane)];
   }
 
-  /** Hide while Leaflet animates a zoom (the old image would look wrong). */
+  /** Hide immediately while Leaflet animates a zoom (no 300ms trailing ghost). */
   hide(): void {
-    for (const c of this.canvases) c.classList.add('is-hidden');
+    for (const c of this.canvases) c.classList.add('is-hidden', 'no-transition');
   }
 
   draw(view: ViewGeometry, fc: Forecast, layer: LayerInfo, hour: number): void {
@@ -63,21 +63,31 @@ export class FieldCanvas {
     ctx.filter = 'none';
     ctx.restore();
 
-    // Thin state borders and a brighter coastline/border outline on top.
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-    ctx.lineWidth = 0.8;
-    ctx.stroke(view.borders);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
-    ctx.lineWidth = 1;
-    ctx.stroke(view.land);
+    // Thin state borders and coastline outline at regional/country zoom (< 10).
+    // At street zoom (>= 10), OSM tiles show exact coastlines and borders so
+    // the coarse 1:10m us-atlas outline doesn't look offset.
+    if (view.zoom < 10) {
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke(view.borders);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+      ctx.lineWidth = 1;
+      ctx.stroke(view.land);
+    }
 
-    canvas.classList.remove('is-hidden');
     if (switchingLayer) {
+      canvas.classList.remove('no-transition', 'is-hidden');
+      other.classList.remove('no-transition');
       other.classList.add('is-hidden'); // CSS fades it out
     } else {
+      canvas.classList.add('no-transition');
+      canvas.classList.remove('is-hidden');
       other.classList.add('is-hidden', 'no-transition');
-      requestAnimationFrame(() => other.classList.remove('no-transition'));
+      requestAnimationFrame(() => {
+        canvas.classList.remove('no-transition');
+        other.classList.remove('no-transition');
+      });
     }
   }
 
