@@ -133,9 +133,12 @@ export function analyze(s: PointSeries): Situation {
   if (stage === 'during' && freezingNow) {
     headline = 'Freezing rain now. Roads, sidewalks and power lines can ice over fast.';
   } else if (stage === 'during') {
-    const more = snowTotal >= 0.1 ? ` ${capitalize(inches(snowTotal))} more expected` : '';
-    const until = snowEnd > 0 ? ` through ${at(snowEnd)}` : '';
-    headline = `Snowing now.${more}${until}.`;
+    if (snowTotal >= 0.1) {
+      const until = snowEnd > 0 ? ` through ${at(snowEnd)}` : '';
+      headline = `Snowing now. ${capitalize(inches(snowTotal))} more expected${until}.`;
+    } else {
+      headline = 'Snowing now, but it should end soon.';
+    }
   } else if (stage === 'prepare' && firstFreezing >= 0) {
     headline = `Freezing rain expected around ${at(firstFreezing)}. Get ready for ice and possible power outages.`;
   } else if (stage === 'prepare' && snowTotal >= 0.5) {
