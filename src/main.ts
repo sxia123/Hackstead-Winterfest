@@ -3,6 +3,7 @@
 
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import '@fontsource-variable/inter'; // the app's font, bundled (no Google Fonts call)
 import './style.css';
 
 import { fetchTownBoundary, filterRoadsInBoundary } from './geo/townBoundary';
@@ -18,6 +19,8 @@ import { fetchRoads } from './roads';
 import { setAlertIndicator, setupAlertIndicator } from './ui/alertIndicator';
 import { getElement } from './ui/dom';
 import { hideGuide, isGuideOpen, setupGuide, showGuide } from './ui/guide';
+import { fillIcons } from './ui/icons';
+import { setupThemeToggle } from './ui/theme';
 import { hideInfoCard, isInfoCardOpen, setupInfoCard, showInfoCard } from './ui/infoCard';
 import { renderLegend } from './ui/legend';
 import {
@@ -67,6 +70,8 @@ const map = L.map('map', {
 L.control.zoom({ position: 'topright' }).addTo(map);
 map.attributionControl.setPrefix(false);
 
+fillIcons();
+setupThemeToggle();
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
   className: 'basemap',
@@ -203,6 +208,7 @@ function applyUnits(units: UnitSystem): void {
       state.picked.latlng.lat,
       state.picked.latlng.lng,
       pointSeries(state.forecast, state.picked.latlng.lat, state.picked.latlng.lng),
+      state.forecast.fetchedAt,
       units
     );
   }
@@ -230,7 +236,14 @@ function pickPoint(name: string, latlng: L.LatLng): void {
   state.picked = { name, latlng };
   pickMarker.setLatLng(latlng).addTo(map);
   if (isGuideOpen() && state.forecast) {
-    showGuide(name, latlng.lat, latlng.lng, pointSeries(state.forecast, latlng.lat, latlng.lng), state.units);
+    showGuide(
+      name,
+      latlng.lat,
+      latlng.lng,
+      pointSeries(state.forecast, latlng.lat, latlng.lng),
+      state.forecast.fetchedAt,
+      state.units
+    );
   } else {
     refreshInfoCard();
     void checkAlerts(latlng);
@@ -317,13 +330,8 @@ function openGuide(): void {
     hideSaltCalculator();
     updateRoadsButton();
   }
-  showGuide(
-    place.name,
-    place.latlng.lat,
-    place.latlng.lng,
-    pointSeries(fc, place.latlng.lat, place.latlng.lng),
-    state.units
-  );
+  const { lat, lng } = place.latlng;
+  showGuide(place.name, lat, lng, pointSeries(fc, lat, lng), fc.fetchedAt, state.units);
 }
 
 function formatLatLon(latlng: L.LatLng): string {

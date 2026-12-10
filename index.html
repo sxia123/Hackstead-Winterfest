@@ -9,6 +9,13 @@
       content="Zero-sensor winter road ice-risk planner, state DOT salt calculator, and storm emergency guide for local road crews and residents."
     />
     <title>Winter Road Ice Planner — Town Salt &amp; Storm Dispatch</title>
+    <script>
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem('theme-v1') === 'light' ? 'light' : 'dark';
+      } catch (e) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    </script>
   </head>
   <body>
     <div id="map" aria-label="Map of winter road ice risk"></div>
@@ -125,6 +132,14 @@
         </button>
 
         <button
+          id="theme-btn"
+          class="cmd-btn cmd-btn--icon"
+          type="button"
+          aria-label="Switch to light mode"
+          title="Switch to light mode"
+        ></button>
+
+        <button
           id="help-btn"
           class="cmd-btn cmd-btn--icon"
           type="button"
@@ -210,19 +225,19 @@
 
       <dl class="info-card__grid">
         <div class="stat-cell">
-          <dt>Air temp</dt>
+          <dt><span data-icon="thermometer" data-icon-size="13"></span>Air temp</dt>
           <dd id="info-temp"></dd>
         </div>
         <div class="stat-cell">
-          <dt>Feels like</dt>
+          <dt><span data-icon="cold" data-icon-size="13"></span>Feels like</dt>
           <dd id="info-feels"></dd>
         </div>
         <div class="stat-cell">
-          <dt>On ground</dt>
+          <dt><span data-icon="depth" data-icon-size="13"></span>On ground</dt>
           <dd id="info-depth"></dd>
         </div>
         <div class="stat-cell">
-          <dt id="info-new-label">New snow</dt>
+          <dt><span data-icon="snowflake" data-icon-size="13"></span><span id="info-new-label">New snow</span></dt>
           <dd id="info-new"></dd>
         </div>
       </dl>
@@ -355,54 +370,62 @@
       </div>
     </section>
 
-    <!-- "What should I do?" Safety & NWS Alerts Drawer (desktop: left; mobile: bottom sheet) -->
-    <section id="guide" class="guide" aria-labelledby="guide-place" hidden>
-      <div class="guide__head">
-        <div>
-          <div class="guide__eyebrow">Safety &amp; NWS Alerts</div>
-          <h2 class="guide__place" id="guide-place"></h2>
-        </div>
-        <button id="guide-close" class="icon-close" type="button" aria-label="Close safety guide">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
-        </button>
-      </div>
-      <div class="guide__scroll" id="guide-scroll">
-        <div class="guide__summary">
-          <span id="guide-severity" class="sev-badge"></span>
-          <p id="guide-headline" class="guide__headline"></p>
-          <ul id="guide-facts" class="guide__facts"></ul>
-          <div id="guide-chart" class="guide__chart"></div>
-          <div class="chart-key" aria-hidden="true">
-            <span><i class="key-snow"></i>Snow</span>
-            <span><i class="key-ice"></i>Freezing rain</span>
-            <span><i class="key-temp"></i>Temperature</span>
+    <!-- "What should I do?" guide: situation, 48h tiles, day table, NWS alerts, help cards & checklists -->
+    <div id="guide" class="guide" hidden>
+      <div class="guide__dialog" role="dialog" aria-modal="true" aria-labelledby="guide-title">
+        <header class="guide__head">
+          <h2 id="guide-title">What should I do?</h2>
+          <p class="guide__place" id="guide-place"></p>
+          <button id="guide-close" class="g-close" type="button" aria-label="Close guide"></button>
+        </header>
+
+        <div class="guide__scroll" id="guide-scroll">
+          <div class="g-card g-status">
+            <div class="g-status__top">
+              <span id="guide-severity" class="sev-badge"></span>
+              <span class="g-muted">Forecast estimate</span>
+            </div>
+            <p id="guide-headline" class="g-status__headline"></p>
           </div>
-          <p class="fineprint">Planning estimate from forecast data. Official NWS alerts below come first.</p>
+
+          <h3 class="g-section">Next 48 hours</h3>
+          <div id="guide-tiles" class="g-tiles"></div>
+
+          <h3 class="g-section">Day by day</h3>
+          <div class="g-card g-days" id="guide-days"></div>
+
+          <h3 class="g-section">Official alerts <span class="g-muted">National Weather Service</span></h3>
+          <div id="guide-alerts" class="g-alerts" aria-live="polite"></div>
+          <p class="tier-key">
+            <span class="tier tier--watch">Watch</span> get ready
+            <span class="tier tier--advisory">Advisory</span> use caution
+            <span class="tier tier--warning">Warning</span> take action now
+          </p>
+
+          <h3 class="g-section">I need help with</h3>
+          <div id="guide-help" class="g-card g-list"></div>
+
+          <h3 class="g-section" id="guide-checklist-title">Your checklist</h3>
+          <div class="segmented" id="guide-phases" role="tablist" aria-label="Storm stage"></div>
+          <div class="segmented segmented--small" id="guide-audiences" role="tablist" aria-label="Who is this for"></div>
+          <p class="g-note" id="guide-tips-note"></p>
+          <ul id="guide-tips" class="g-card checklist"></ul>
+
+          <div class="g-calls">
+            <a class="g-card g-call g-call--911" href="tel:911">
+              <span class="g-call__icon" data-icon="phone" data-icon-size="20"></span>
+              <span><strong>Call 911</strong><span>Life-threatening emergency</span></span>
+            </a>
+            <a class="g-card g-call" href="tel:211">
+              <span class="g-call__icon" data-icon="phone" data-icon-size="20"></span>
+              <span><strong>Call 211</strong><span>Warming centers &amp; local help</span></span>
+            </a>
+          </div>
+          <p class="g-footer" id="guide-updated"></p>
+          <p class="g-footer" id="guide-sources"></p>
         </div>
-
-        <div id="guide-alerts" class="guide__alerts" aria-live="polite"></div>
-        <p class="tier-key">
-          <span class="tier tier--watch">Watch</span> get ready
-          <span class="tier tier--advisory">Advisory</span> caution
-          <span class="tier tier--warning">Warning</span> act now
-        </p>
-
-        <h3 class="guide__section-title">I need help with…</h3>
-        <div id="guide-help" class="help-list"></div>
-
-        <h3 class="guide__section-title" id="guide-checklist-title">Action checklist</h3>
-        <div class="segmented" id="guide-phases" role="tablist" aria-label="Storm stage"></div>
-        <div class="segmented segmented--small" id="guide-audiences" role="tablist" aria-label="Who is this for"></div>
-        <p class="guide__note" id="guide-tips-note"></p>
-        <ul id="guide-tips" class="checklist"></ul>
-
-        <div class="guide__emergency">
-          <a class="call-btn call-btn--911" href="tel:911"><strong>Call 911</strong><span>Life-threatening emergency</span></a>
-          <a class="call-btn" href="tel:211"><strong>Call 211</strong><span>Warming centers &amp; local help</span></a>
-        </div>
-        <p class="fineprint guide__sources" id="guide-sources"></p>
       </div>
-    </section>
+    </div>
 
     <!-- Bottom Operations Dock: unified layer bar, 48h timeline, and legend -->
     <div class="bottom-dock">

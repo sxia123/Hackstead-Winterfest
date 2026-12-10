@@ -97,3 +97,10 @@ export function formatSaltRate(lbPerLaneMi: number, kgPerLaneKm: number, units: 
     ? `${kgPerLaneKm} kg/ln-km`
     : `${lbPerLaneMi} lb/ln-mi`;
 }
+
+export function formatWind(mph: number, units: UnitSystem): string {
+  if (units === 'metric') {
+    return `${Math.round(mph * KM_PER_MILE)} km/h`;
+  }
+  return `${Math.round(mph)} mph`;
+}
