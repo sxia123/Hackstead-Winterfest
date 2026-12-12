@@ -1,6 +1,6 @@
-# Winter Road Ice Planner
+# WARP: Winter Alerts & Road Planner
 
-A mobile-friendly winter storm, commute ice-risk, and county/town DOT salt dispatch web app built for **Hackstead Winterfest** (*Winter Emergency Services*).
+WARP is a mobile-friendly winter storm, commute ice-risk, and county/town DOT salt dispatch web app built for **Hackstead Winterfest** (*Winter Emergency Services*).
 
 Designed as a zero-sensor decision support tool for both everyday drivers and county/municipal road crews across all 50 US states (+ DC): switch between **Driver** mode (plain-English road risk, A → B commute checker, 48-hour driving windows, saved home town) and **Crew** mode (official US town & county borders, All roads vs. County-salted jurisdiction filter, 50-state DOT salt tonnage & truckload estimates, and CSV dispatch export).
 

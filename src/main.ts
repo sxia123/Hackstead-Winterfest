@@ -1127,6 +1127,7 @@ async function loadFullCounty(lat: number, lon: number): Promise<void> {
 const welcomeModal = getElement('welcome', HTMLDivElement);
 
 const welcomeTitle = getElement('welcome-title', HTMLHeadingElement);
+const welcomeTitleText = welcomeTitle.textContent ?? ''; // the title as written in index.html
 tiltAll(welcomeModal, '.model-steps li', 4);
 // The open data behind the model, as badges that spread apart on hover.
 welcomeModal.querySelector('.fineprint')?.after(
@@ -1151,7 +1152,7 @@ welcomeModal.querySelector('.fineprint')?.after(
 
 function openModelModal(): void {
   welcomeModal.hidden = false;
-  revealText(welcomeTitle, 'How Winter Road Planner Works', true);
+  revealText(welcomeTitle, welcomeTitleText, true);
   getElement('welcome-ok', HTMLButtonElement).focus();
 }
 
