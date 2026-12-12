@@ -47,6 +47,7 @@ export class Timeline {
     this.slider.style.setProperty('--progress', `${(hour / max) * 100}%`);
     const time = this.times[Math.round(hour)];
     if (time) {
+      this.label.classList.remove('shimmer-text'); // was "Loading…"
       this.label.textContent = formatHour(time);
       this.sub.textContent = hoursFromNow(hour);
     }

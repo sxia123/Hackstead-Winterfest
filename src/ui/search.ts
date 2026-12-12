@@ -1,6 +1,10 @@
 // Google Maps-style instant autocomplete for US addresses, POIs, ZIP codes & towns.
-// Uses OSM Photon (with smart local proximity bias & in-memory cache), Open-Meteo
+// Uses OSM Photon (with local proximity bias & in-memory cache), Open-Meteo
 // fallback, recent-search history, Home/GPS quick picks, and bold match highlights.
+//
+// Street addresses ("12 Oak St, Ithaca") are also checked against the US Census
+// Bureau's address lookup (/api/census-geocode), since OSM often lacks house
+// numbers while Census covers nearly every US street address. Exact matches go first.
 
 import { US_ALL_BOUNDS, isOnLand } from '../geo/usLand';
 import { escapeHtml } from '../map/roadsLayer';
@@ -8,6 +12,7 @@ import { getElement } from './dom';
 import { iconHtml } from './icons';
 import type { IconName } from './icons';
 import type { HomePlace } from './mode';
+import { addClearButton, shake } from './motion';
 
 const US_SEARCH_BBOX = '-179.9,18.5,-66.5,71.5';
 const RECENT_KEY = 'recent-searches-v1';
@@ -81,6 +86,18 @@ interface QuickPickRow {
 const PHOTON_API = 'https://photon.komoot.io/api/';
 const PHOTON_REVERSE = 'https://photon.komoot.io/reverse';
 const OPEN_METEO_GEOCODE = 'https://geocoding-api.open-meteo.com/v1/search';
+// Our own path, relayed to geocoding.geo.census.gov (see vite.config.ts and
+// vercel.json). The browser can't call the Census site directly.
+const CENSUS_GEOCODE = '/api/census-geocode';
+
+interface CensusResponse {
+  result?: {
+    addressMatches?: {
+      matchedAddress: string; // e.g. "108 E GREEN ST, ITHACA, NY, 14850"
+      coordinates: { x: number; y: number }; // x = longitude, y = latitude
+    }[];
+  };
+}
 
 const US_STATE_ABBR: Record<string, string> = {
   Alabama: 'AL',
@@ -152,10 +169,10 @@ const STARTER_PLACES: Place[] = [
 // Session cache for instant autocomplete on backspace or repeat queries.
 const queryCache = new Map<string, Place[]>();
 
-const searchBox = document.querySelector<HTMLElement>('.search')!;
 const input = getElement('search-input', HTMLInputElement);
 const list = getElement('search-results', HTMLUListElement);
 const locateBtn = getElement('locate-btn', HTMLButtonElement);
+const searchBox = input.closest<HTMLElement>('.search') ?? input;
 
 export function setupSearch(
   onPick: (place: Place) => void,
@@ -260,6 +277,7 @@ export function setupSearch(
         renderResults(query);
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
+        shake(searchBox);
         onError('Search is not working right now. Try again in a moment.');
       } finally {
         if (id === requestId) searchBox.classList.remove('is-busy');
@@ -278,6 +296,8 @@ export function setupSearch(
       runAutocomplete(q);
     }
   });
+
+  addClearButton(input, 'Clear search');
 
   input.addEventListener('input', () => {
     window.clearTimeout(timer);
@@ -303,6 +323,7 @@ export function setupSearch(
           try {
             const found = await geocodeUsPlaces(input.value.trim(), getBias?.() ?? undefined);
             if (found[0]) pick(found[0]);
+            else shake(searchBox);
           } catch {
             // Ignore transient error on quick Enter.
           }
@@ -376,6 +397,7 @@ export function setupSearch(
       },
       () => {
         locateBtn.classList.remove('is-busy');
+        shake(searchBox);
         onError('Could not get your location. Check that location access is allowed.');
       },
       { enableHighAccuracy: false, timeout: 10000 }
@@ -393,6 +415,7 @@ export function setupSearch(
   function renderResults(query: string): void {
     if (results.length === 0) {
       list.innerHTML = '<li class="search__empty">No US addresses or places found</li>';
+      shake(searchBox);
     } else {
       list.innerHTML = results.map((r, i) => renderSuggestionItem(r, i, query)).join('');
     }
@@ -432,7 +455,7 @@ export function renderSuggestionItem(place: Place, index: number, query = ''): s
   const titleHtml = highlightMatch(place.label ?? place.name, query);
   const sub = place.sublabel ? `<span class="search__sub">${escapeHtml(place.sublabel)}</span>` : '';
   return `
-    <li role="option" data-index="${index}">
+    <li role="option" data-index="${index}" style="--i:${index}">
       <span class="search__row-icon">${iconHtml(iconName, 15)}</span>
       <span class="search__row-text">
         <span class="search__main">${titleHtml}</span>
@@ -553,13 +576,21 @@ export async function geocodeUsPlaces(
   const hit = queryCache.get(key);
   if (hit) return hit;
 
-  let found: Place[] = [];
+  // Ask US Census in parallel with Photon for street addresses; Census covers
+  // nearly every US house number even when OpenStreetMap hasn't mapped it yet.
+  const censusRequest = looksLikeStreetAddress(trimmed)
+    ? queryCensus(trimmed, signal).catch(() => [] as Place[])
+    : Promise.resolve([] as Place[]);
+
+  let photonResults: Place[] = [];
   try {
-    found = await queryPhoton(trimmed, bias, signal);
+    photonResults = await queryPhoton(trimmed, bias, signal);
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') throw err;
   }
 
+  const exact = await censusRequest;
+  let found = exact.length > 0 ? mergeAddressMatches(exact, photonResults) : photonResults;
   if (found.length === 0) {
     found = await queryOpenMeteoFallback(trimmed, signal);
   }
@@ -570,6 +601,72 @@ export async function geocodeUsPlaces(
   }
   queryCache.set(key, found);
   return found;
+}
+
+/** "12 Oak St", "71 E Main St" or "12B Main Street": a house number, then a word. */
+function looksLikeStreetAddress(query: string): boolean {
+  return /^\d+[a-z]?(-\d+)?\s+[a-z]/i.test(query);
+}
+
+/** Look up an exact US street address with the Census Bureau (free, no key). */
+async function queryCensus(query: string, signal?: AbortSignal): Promise<Place[]> {
+  if (signal?.aborted) return [];
+  const params = new URLSearchParams({
+    address: query,
+    benchmark: 'Public_AR_Current',
+    format: 'json',
+  });
+  const res = await fetch(`${CENSUS_GEOCODE}?${params}`, { signal: AbortSignal.timeout(6000) });
+  if (!res.ok) return [];
+  const json: CensusResponse = await res.json();
+  return (json.result?.addressMatches ?? []).slice(0, 2).map((match) => {
+    // "108 E GREEN ST, ITHACA, NY, 14850" -> street, city, state, ZIP
+    const [street = '', city = '', state = '', zip = ''] = match.matchedAddress
+      .split(',')
+      .map((part) => part.trim());
+    const label = titleCase(street);
+    const cityState = [titleCase(city), state].filter(Boolean).join(', ');
+    return {
+      name: cityState ? `${label}, ${cityState}` : label,
+      label,
+      sublabel: [cityState, zip].filter(Boolean).join(' ') || undefined,
+      kind: 'address' as const,
+      lat: match.coordinates.y,
+      lon: match.coordinates.x,
+    };
+  });
+}
+
+/**
+ * Census matches go first. Photon results for the same house are dropped
+ * (same house number within about 300 m), the rest stay below.
+ */
+function mergeAddressMatches(exact: Place[], photon: Place[]): Place[] {
+  const houseNumber = (place: Place): string => (place.label ?? '').match(/^\d+\S*/)?.[0] ?? '';
+  const others = photon.filter(
+    (p) =>
+      !exact.some(
+        (e) =>
+          houseNumber(e) !== '' &&
+          houseNumber(e) === houseNumber(p) &&
+          Math.abs(e.lat - p.lat) < 0.003 &&
+          Math.abs(e.lon - p.lon) < 0.003
+      )
+  );
+  return [...exact, ...others].slice(0, 6);
+}
+
+/** "108 E GREEN ST" -> "108 E Green St" (compass directions stay capitals). */
+function titleCase(text: string): string {
+  return text
+    .toLowerCase()
+    .split(' ')
+    .map((word) =>
+      /^(n|s|e|w|ne|nw|se|sw)$/.test(word)
+        ? word.toUpperCase()
+        : word.charAt(0).toUpperCase() + word.slice(1)
+    )
+    .join(' ');
 }
 
 /** Resolve a coordinate pair to a readable US street or town name. */

@@ -13,6 +13,7 @@ import { formatHour, getElement } from './dom';
 import { iconHtml } from './icons';
 import type { IconName } from './icons';
 import type { HomePlace } from './mode';
+import { addClearButton, countTo, flashSuccess, replayClass, revealText, shake, swapText } from './motion';
 import {
   geocodeUsPlaces,
   loadRecentPlaces,
@@ -83,6 +84,11 @@ export function setupCommutePanel(
   let toPlace: RouteEndpoint | null = null;
   let activeCommute: LoadedCommute | null = null;
 
+  addClearButton(fromInput, 'Clear starting point');
+  addClearButton(toInput, 'Clear destination');
+  const fieldBox = (input: HTMLInputElement): HTMLElement =>
+    input.closest<HTMLElement>('.commute-field__box') ?? input;
+
   wireAutocomplete(
     fromInput,
     fromList,
@@ -110,6 +116,9 @@ export function setupCommutePanel(
   });
 
   swapBtn.addEventListener('click', () => {
+    replayClass(swapBtn, 'm-spin-half');
+    replayClass(fromInput, 'm-swap');
+    replayClass(toInput, 'm-swap');
     const tmpVal = fromInput.value;
     const tmpPlace = fromPlace;
     fromInput.value = toInput.value;
@@ -171,20 +180,27 @@ export function setupCommutePanel(
     const fromQuery = fromInput.value.trim();
     const toQuery = toInput.value.trim();
     if (fromQuery.length < 2 || toQuery.length < 2) {
+      if (fromQuery.length < 2) shake(fieldBox(fromInput));
+      if (toQuery.length < 2) shake(fieldBox(toInput));
       onError('Enter both a starting place and a destination.');
       return;
     }
 
+    let checked = false;
     submitBtn.disabled = true;
+    submitBtn.classList.add('is-busy');
+    swapText(submitBtn, 'Checking…');
     onStatus('Checking routes, local weather & terrain…', true);
     try {
       const start = fromPlace ?? (await resolveFirst(fromQuery, center));
       const end = toPlace ?? (await resolveFirst(toQuery, start ?? center));
       if (!start) {
+        shake(fieldBox(fromInput));
         onError(`Could not find "${fromQuery}" in the US.`);
         return;
       }
       if (!end) {
+        shake(fieldBox(toInput));
         onError(`Could not find "${toQuery}" in the US.`);
         return;
       }
@@ -211,11 +227,16 @@ export function setupCommutePanel(
         { paddingTopLeft: [leftPad, 84], paddingBottomRight: [rightPad, 156], maxZoom: 13 }
       );
       onStatus(`${start.name} → ${end.name}: ${RISK_LEVELS[report.overallLevel].label} drive risk`, false);
+      checked = true;
     } catch (err) {
       console.error(err);
+      shake(form);
       onError(err instanceof Error ? err.message : 'Could not calculate route right now.');
     } finally {
       submitBtn.disabled = false;
+      submitBtn.classList.remove('is-busy');
+      submitBtn.textContent = 'Check drive';
+      if (checked) flashSuccess(submitBtn, 'Route checked', 1600);
     }
   }
 
@@ -295,6 +316,7 @@ export function setupCommutePanel(
     _hour: number,
     units: UnitSystem
   ): void {
+    const firstShow = resultEl.hidden === true;
     resultEl.hidden = false;
     clearBtn.hidden = false;
 
@@ -323,13 +345,13 @@ export function setupCommutePanel(
     }
 
     badgeEl.className = `risk-badge risk-badge--${report.overallLevel}`;
-    badgeEl.textContent = `${RISK_LEVELS[report.overallLevel].label} drive risk`;
+    swapText(badgeEl, `${RISK_LEVELS[report.overallLevel].label} drive risk`);
 
     weatherBadgeEl.hidden = report.weatherSource !== 'local';
     weatherBadgeEl.dataset.local = String(report.weatherSource === 'local');
     weatherBadgeEl.textContent = 'Local 3 km';
 
-    verdictEl.textContent = report.verdict;
+    revealText(verdictEl, report.verdict, firstShow);
 
     const hrs = Math.floor(report.durationMin / 60);
     const mins = report.durationMin % 60;
@@ -342,12 +364,21 @@ export function setupCommutePanel(
         ? `${distVal.toFixed(1)} ${distUnit}`
         : formatDistanceMi(report.distanceMiles, units);
 
-    statsEl.innerHTML = `
-      <div class="stat-cell"><dt>Distance</dt><dd>${distText}</dd></div>
-      <div class="stat-cell"><dt>Est. drive</dt><dd>${durText}</dd></div>
-      <div class="stat-cell"><dt>Min road</dt><dd>${formatTemp(report.minSurfaceTempF, units)}</dd></div>
-      <div class="stat-cell"><dt>Steep hills</dt><dd>${report.steepCount}</dd></div>
-    `;
+    // Built once, then updated in place so the numbers can roll to new values.
+    if (!statsEl.dataset.built) {
+      statsEl.dataset.built = 'true';
+      statsEl.innerHTML = `
+        <div class="stat-cell"><dt>Distance</dt><dd data-stat="dist"></dd></div>
+        <div class="stat-cell"><dt>Est. drive</dt><dd data-stat="dur"></dd></div>
+        <div class="stat-cell"><dt>Min road</dt><dd data-stat="temp"></dd></div>
+        <div class="stat-cell"><dt>Steep hills</dt><dd data-stat="steep"></dd></div>
+      `;
+    }
+    const stat = (key: string): HTMLElement => statsEl.querySelector<HTMLElement>(`[data-stat="${key}"]`)!;
+    countTo(stat('dist'), distText);
+    countTo(stat('dur'), durText);
+    countTo(stat('temp'), formatTemp(report.minSurfaceTempF, units));
+    countTo(stat('steep'), String(report.steepCount));
 
     windowEl.dataset.tone = report.drivingWindow.tone;
     windowEl.innerHTML = `
