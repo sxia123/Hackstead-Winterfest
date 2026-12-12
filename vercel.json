@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/census-geocode",
+      "destination": "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress"
+    }
+  ]
+}

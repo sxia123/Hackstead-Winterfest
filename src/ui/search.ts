@@ -1,5 +1,10 @@
 // US address, landmark, ZIP code & town search (Photon / OSM primary with
 // Open-Meteo fallback), plus reverse geocoding and browser geolocation.
+//
+// Street addresses ("12 Oak St, Ithaca") are also checked against the US
+// Census Bureau's address lookup. OpenStreetMap (behind Photon) only knows the
+// house numbers volunteers have mapped, so many homes are missing there; the
+// Census covers nearly every US street address. Its exact match goes first.
 
 import { US_ALL_BOUNDS, isOnLand } from '../geo/usLand';
 import { escapeHtml } from '../map/roadsLayer';
@@ -56,6 +61,18 @@ interface OpenMeteoGeocodeResult {
 const PHOTON_API = 'https://photon.komoot.io/api/';
 const PHOTON_REVERSE = 'https://photon.komoot.io/reverse';
 const OPEN_METEO_GEOCODE = 'https://geocoding-api.open-meteo.com/v1/search';
+// Our own path, relayed to geocoding.geo.census.gov (see vite.config.ts and
+// vercel.json). The browser can't call the Census site directly.
+const CENSUS_GEOCODE = '/api/census-geocode';
+
+interface CensusResponse {
+  result?: {
+    addressMatches?: {
+      matchedAddress: string; // e.g. "108 E GREEN ST, ITHACA, NY, 14850"
+      coordinates: { x: number; y: number }; // x = longitude, y = latitude
+    }[];
+  };
+}
 
 const US_STATE_ABBR: Record<string, string> = {
   Alabama: 'AL',
@@ -259,14 +276,87 @@ export async function geocodeUsPlaces(query: string, bias?: SearchBias): Promise
   const trimmed = query.trim();
   if (trimmed.length < 2) return [];
 
+  // Ask the Census at the same time as Photon, but only for things that look
+  // like a street address. If the Census is slow or down, we just skip it.
+  const censusRequest = looksLikeStreetAddress(trimmed)
+    ? queryCensus(trimmed).catch(() => [] as Place[])
+    : Promise.resolve([] as Place[]);
+
+  let photonResults: Place[] = [];
   try {
-    const photonResults = await queryPhoton(trimmed, bias);
-    if (photonResults.length > 0) return photonResults;
+    photonResults = await queryPhoton(trimmed, bias);
   } catch {
-    // Fall through to Open-Meteo geocoder below.
+    // Photon failed: the Census or Open-Meteo results below can still help.
   }
 
+  const exact = await censusRequest;
+  if (exact.length > 0) return mergeAddressMatches(exact, photonResults);
+  if (photonResults.length > 0) return photonResults;
   return queryOpenMeteoFallback(trimmed);
+}
+
+/** "12 Oak St", "71 E Main St" or "12B Main Street": a house number, then a word. */
+function looksLikeStreetAddress(query: string): boolean {
+  return /^\d+[a-z]?(-\d+)?\s+[a-z]/i.test(query);
+}
+
+/** Look up an exact US street address with the Census Bureau (free, no key). */
+async function queryCensus(query: string): Promise<Place[]> {
+  const params = new URLSearchParams({
+    address: query,
+    benchmark: 'Public_AR_Current',
+    format: 'json',
+  });
+  const res = await fetch(`${CENSUS_GEOCODE}?${params}`, { signal: AbortSignal.timeout(6000) });
+  if (!res.ok) return [];
+  const json: CensusResponse = await res.json();
+  return (json.result?.addressMatches ?? []).slice(0, 2).map((match) => {
+    // "108 E GREEN ST, ITHACA, NY, 14850" -> street, city, state, ZIP
+    const [street = '', city = '', state = '', zip = ''] = match.matchedAddress
+      .split(',')
+      .map((part) => part.trim());
+    const label = titleCase(street);
+    const cityState = [titleCase(city), state].filter(Boolean).join(', ');
+    return {
+      name: cityState ? `${label}, ${cityState}` : label,
+      label,
+      sublabel: [cityState, zip].filter(Boolean).join(' ') || undefined,
+      lat: match.coordinates.y,
+      lon: match.coordinates.x,
+    };
+  });
+}
+
+/**
+ * Census matches go first. Photon results for the same house are dropped
+ * (same house number within about 300 m), the rest stay below.
+ */
+function mergeAddressMatches(exact: Place[], photon: Place[]): Place[] {
+  const houseNumber = (place: Place): string => (place.label ?? '').match(/^\d+\S*/)?.[0] ?? '';
+  const others = photon.filter(
+    (p) =>
+      !exact.some(
+        (e) =>
+          houseNumber(e) !== '' &&
+          houseNumber(e) === houseNumber(p) &&
+          Math.abs(e.lat - p.lat) < 0.003 &&
+          Math.abs(e.lon - p.lon) < 0.003
+      )
+  );
+  return [...exact, ...others].slice(0, 6);
+}
+
+/** "108 E GREEN ST" -> "108 E Green St" (compass directions stay capitals). */
+function titleCase(text: string): string {
+  return text
+    .toLowerCase()
+    .split(' ')
+    .map((word) =>
+      /^(n|s|e|w|ne|nw|se|sw)$/.test(word)
+        ? word.toUpperCase()
+        : word.charAt(0).toUpperCase() + word.slice(1)
+    )
+    .join(' ');
 }
 
 /** Resolve a coordinate pair to a readable US street or town name. */
