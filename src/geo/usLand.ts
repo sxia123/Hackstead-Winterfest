@@ -1,5 +1,5 @@
-// The shape of the lower 48 US states, used to keep weather colors and wind
-// animation on land only (no oceans, no Canada/Mexico).
+// The shape of all 50 US states (+ DC), used to keep weather colors and wind
+// animation on US land only (no oceans, no Canada/Mexico).
 //
 // Data: "us-atlas" (US Census Bureau cartographic boundaries, 1:10 million),
 // in TopoJSON format. topojson-client turns it into normal GeoJSON shapes.
@@ -14,33 +14,50 @@ type StatesTopology = Topology<{
 }>;
 const topology = statesTopology as unknown as StatesTopology;
 
-// State FIPS codes we leave out for now: Alaska, Hawaii and the territories.
-// We start with the lower 48; Alaska/Hawaii need their own weather grids.
-const NOT_LOWER_48 = new Set(['02', '15', '60', '66', '69', '72', '78']);
-const isLower48 = (id: string | number | undefined) =>
-  id !== undefined && !NOT_LOWER_48.has(String(id));
+// Territories excluded so weather/map bounds stay focused on the 50 states + DC.
+const US_TERRITORIES = new Set(['60', '66', '69', '72', '78']);
+const isUsState = (id: string | number | undefined) =>
+  id !== undefined && !US_TERRITORIES.has(String(id).padStart(2, '0'));
 
-const lower48 = topology.objects.states.geometries.filter((g) => isLower48(g.id));
+/** Shift far-west Aleutian coordinates (+172°..+180°) west of -180° so Alaska stays contiguous on Mercator maps. */
+export function normalizeUsLon(lon: number): number {
+  return lon > 100 ? lon - 360 : lon;
+}
 
-/** Every ring (outline) of the lower-48 land area, as [lon, lat] points. */
-export const landRings: Position[][] = merge(
-  topology,
-  lower48 as Parameters<typeof merge>[1]
-).coordinates.flat();
+function normalizeRings(rings: Position[][]): Position[][] {
+  return rings.map((ring) => ring.map(([lon, lat]) => [normalizeUsLon(lon), lat]));
+}
 
-/** Lines along borders shared by two lower-48 states. */
-export const stateBorderLines: Position[][] = mesh(
-  topology,
-  topology.objects.states,
-  (a, b) => a !== b && isLower48(a.id) && isLower48(b.id)
-).coordinates;
+const usStates = topology.objects.states.geometries.filter((g) => isUsState(g.id));
 
-/** Bounding box of the lower 48, used for the map's starting view. */
-export const LOWER_48_BOUNDS = {
+/** Every ring (outline) of all 50 US states (+ DC), as [lon, lat] points. */
+export const landRings: Position[][] = normalizeRings(
+  merge(topology, usStates as Parameters<typeof merge>[1]).coordinates.flat()
+);
+
+/** Lines along borders shared by two US states. */
+export const stateBorderLines: Position[][] = normalizeRings(
+  mesh(
+    topology,
+    topology.objects.states,
+    (a, b) => a !== b && isUsState(a.id) && isUsState(b.id)
+  ).coordinates
+);
+
+/** Bounding box of the contiguous lower 48 states, used for initial startup framing. */
+export const CONUS_BOUNDS = {
   south: 24.4,
   west: -124.9,
   north: 49.5,
   east: -66.9,
+};
+
+/** Combined pan/zoom bounds covering all 50 US states (Hawaii, Alaska, CONUS). */
+export const US_ALL_BOUNDS = {
+  south: 15.5,
+  west: -188.5,
+  north: 73.5,
+  east: -64.0,
 };
 
 interface RingBox {
@@ -82,20 +99,19 @@ function pointInRings(lat: number, lon: number, rings: Position[][], boxes: Ring
   return inside;
 }
 
-// Each ring's bounding box, so isOnLand can skip rings far from the point.
 const ringBoxes = landRings.map(computeRingBox);
 
 /**
- * Is this point on lower-48 land?
+ * Is this point on US state land (all 50 states + DC)?
  */
 export function isOnLand(lat: number, lon: number): boolean {
-  return pointInRings(lat, lon, landRings, ringBoxes);
+  return pointInRings(lat, normalizeUsLon(lon), landRings, ringBoxes);
 }
 
-// US Census FIPS codes for the lower 48 states + DC.
+// US Census FIPS codes for all 50 states + DC.
 const FIPS_TO_STATE: Record<string, string> = {
-  '01': 'AL', '04': 'AZ', '05': 'AR', '06': 'CA', '08': 'CO', '09': 'CT',
-  '10': 'DE', '11': 'DC', '12': 'FL', '13': 'GA', '16': 'ID', '17': 'IL',
+  '01': 'AL', '02': 'AK', '04': 'AZ', '05': 'AR', '06': 'CA', '08': 'CO', '09': 'CT',
+  '10': 'DE', '11': 'DC', '12': 'FL', '13': 'GA', '15': 'HI', '16': 'ID', '17': 'IL',
   '18': 'IN', '19': 'IA', '20': 'KS', '21': 'KY', '22': 'LA', '23': 'ME',
   '24': 'MD', '25': 'MA', '26': 'MI', '27': 'MN', '28': 'MS', '29': 'MO',
   '30': 'MT', '31': 'NE', '32': 'NV', '33': 'NH', '34': 'NJ', '35': 'NM',
@@ -119,13 +135,14 @@ const statePolygons: StatePolygon[] = (() => {
     const fips = item.id !== undefined ? String(item.id).padStart(2, '0') : '';
     const code = FIPS_TO_STATE[fips];
     if (!code || !item.geometry) continue;
-    const rings: Position[][] =
+    const rawRings: Position[][] =
       item.geometry.type === 'Polygon'
         ? item.geometry.coordinates
         : item.geometry.type === 'MultiPolygon'
           ? item.geometry.coordinates.flat()
           : [];
-    if (rings.length === 0) continue;
+    if (rawRings.length === 0) continue;
+    const rings = normalizeRings(rawRings);
     const boxes = rings.map(computeRingBox);
     const bounds: RingBox = {
       minLon: Math.min(...boxes.map((b) => b.minLon)),
@@ -138,12 +155,13 @@ const statePolygons: StatePolygon[] = (() => {
   return out;
 })();
 
-/** Return the 2-letter US state code (e.g. 'NY') for a point, or null if outside. */
+/** Return the 2-letter US state code (e.g. 'NY', 'AK', 'HI') for a point, or null if outside. */
 export function stateCodeAt(lat: number, lon: number): string | null {
+  const nLon = normalizeUsLon(lon);
   for (const state of statePolygons) {
     const b = state.bounds;
-    if (lat < b.minLat || lat > b.maxLat || lon < b.minLon || lon > b.maxLon) continue;
-    if (pointInRings(lat, lon, state.rings, state.boxes)) return state.code;
+    if (lat < b.minLat || lat > b.maxLat || nLon < b.minLon || nLon > b.maxLon) continue;
+    if (pointInRings(lat, nLon, state.rings, state.boxes)) return state.code;
   }
   return null;
 }

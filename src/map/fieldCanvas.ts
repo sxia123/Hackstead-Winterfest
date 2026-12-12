@@ -1,33 +1,33 @@
 // Paints the selected weather layer (ice risk, temperature, ...) as smooth
-// colors over US land, plus state borders.
-//
-// How: work out a color every 4 pixels into a small image, then stretch it
-// to full size with smoothing (fast, and looks soft like a weather map),
-// clipped to the land outline so oceans stay dark.
-//
-// Two canvases take turns so that switching layers can crossfade.
+// colors over US land across all 50 states, plus state borders.
 
 import type L from 'leaflet';
-import { GRID, GRID_COLS, GRID_ROWS, blendHours, sampleAt } from '../weather/forecast';
-import type { Forecast } from '../weather/forecast';
+import { normalizeUsLon } from '../geo/usLand';
+import {
+  FORECAST_REGIONS,
+  blendHours,
+  sampleAtRegion,
+} from '../weather/forecast';
+import type { Forecast, GridRegion } from '../weather/forecast';
 import { buildColorTable, toPosition } from '../weather/layers';
 import type { LayerInfo } from '../weather/layers';
 import { fitCanvas } from './view';
 import type { ViewGeometry } from './view';
 
 const SAMPLE_STEP = 4; // pixels between color samples
+const MAX_REGION_CELLS = Math.max(...FORECAST_REGIONS.map((r) => r.rows * r.cols));
 
 export class FieldCanvas {
   private canvases: [HTMLCanvasElement, HTMLCanvasElement];
-  private front = 0; // which canvas is showing
+  private front = 0;
   private colorTables = new Map<string, Uint8ClampedArray>();
   private lastLayerId = '';
   // Reusable offscreen buffers avoid GC spikes during 48h timeline playback.
   private smallCanvas: HTMLCanvasElement;
   private smallCtx: CanvasRenderingContext2D;
   private imageData: ImageData | null = null;
-  private gridColBuf = new Float64Array(0);
-  private blendBuf = new Float32Array(GRID_ROWS * GRID_COLS);
+  private colLons = new Float64Array(0);
+  private blendBuf = new Float32Array(MAX_REGION_CELLS);
 
   constructor(map: L.Map, paneName: string) {
     const pane = map.getPane(paneName)!;
@@ -45,7 +45,6 @@ export class FieldCanvas {
     const switchingLayer = this.lastLayerId !== '' && this.lastLayerId !== layer.id;
     this.lastLayerId = layer.id;
 
-    // Crossfade: draw on the back canvas, then swap which one is visible.
     if (switchingLayer) this.front = 1 - this.front;
     const canvas = this.canvases[this.front];
     const other = this.canvases[1 - this.front];
@@ -55,25 +54,19 @@ export class FieldCanvas {
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
     ctx.clearRect(0, 0, view.width, view.height);
 
-    const small = this.paintSmall(view, fc, layer, hour);
+    const { canvas: small, primaryRegion } = this.paintSmall(view, fc, layer, hour);
 
-    // Stretch the small image to full size, only inside the land outline.
     ctx.save();
     ctx.clip(view.land, 'evenodd');
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    // The forecast grid is coarse (~170 km), so sharp color steps would
-    // show its squares. A blur about a third of a grid square hides them.
     const pxPerDegree = view.width / Math.max(0.0001, view.lons[view.width - 1] - view.lons[0]);
-    const blurPx = Math.min(24, pxPerDegree * GRID.dLon * 0.3);
+    const blurPx = Math.min(24, pxPerDegree * primaryRegion.dLon * 0.3);
     if (blurPx >= 1) ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
     ctx.drawImage(small, 0, 0, small.width * SAMPLE_STEP, small.height * SAMPLE_STEP);
     ctx.filter = 'none';
     ctx.restore();
 
-    // Thin state borders and coastline outline at regional/country zoom (< 10).
-    // At street zoom (>= 10), OSM tiles show exact coastlines and borders so
-    // the coarse 1:10m us-atlas outline doesn't look offset.
     if (view.zoom < 10) {
       ctx.lineJoin = 'round';
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
@@ -87,7 +80,7 @@ export class FieldCanvas {
     if (switchingLayer) {
       canvas.classList.remove('no-transition', 'is-hidden');
       other.classList.remove('no-transition');
-      other.classList.add('is-hidden'); // CSS fades it out
+      other.classList.add('is-hidden');
     } else {
       canvas.classList.add('no-transition');
       canvas.classList.remove('is-hidden');
@@ -104,20 +97,39 @@ export class FieldCanvas {
     fc: Forecast,
     layer: LayerInfo,
     hour: number
-  ): HTMLCanvasElement {
+  ): { canvas: HTMLCanvasElement; primaryRegion: GridRegion } {
     const cols = Math.ceil(view.width / SAMPLE_STEP);
     const rows = Math.ceil(view.height / SAMPLE_STEP);
-    const values = blendHours(fc[layer.field], hour, this.blendBuf);
     const table = this.colorTable(layer);
 
-    if (this.gridColBuf.length !== cols) {
-      this.gridColBuf = new Float64Array(cols);
+    if (this.colLons.length !== cols) {
+      this.colLons = new Float64Array(cols);
     }
-    const gridCol = this.gridColBuf;
+    let viewLonMin = Infinity;
+    let viewLonMax = -Infinity;
     for (let x = 0; x < cols; x++) {
-      const lon = view.lons[Math.min(view.width - 1, x * SAMPLE_STEP)];
-      gridCol[x] = (lon - GRID.lonMin) / GRID.dLon;
+      const lon = normalizeUsLon(view.lons[Math.min(view.width - 1, x * SAMPLE_STEP)]);
+      this.colLons[x] = lon;
+      if (lon < viewLonMin) viewLonMin = lon;
+      if (lon > viewLonMax) viewLonMax = lon;
     }
+    const viewLatMin = view.lats[view.height - 1];
+    const viewLatMax = view.lats[0];
+
+    const visibleRegions = fc.regions
+      .filter((r) => {
+        const g = r.region;
+        return (
+          viewLatMax >= g.latMin - g.dLat &&
+          viewLatMin <= g.latMax + g.dLat &&
+          viewLonMax >= g.lonMin - g.dLon &&
+          viewLonMin <= g.lonMax + g.dLon
+        );
+      })
+      .map((r) => ({
+        region: r.region,
+        values: blendHours(r[layer.field], hour, this.blendBuf.subarray(0, r.region.rows * r.region.cols)).slice(),
+      }));
 
     if (!this.imageData || this.imageData.width !== cols || this.imageData.height !== rows) {
       this.smallCanvas.width = cols;
@@ -126,25 +138,33 @@ export class FieldCanvas {
     }
     const out = this.imageData.data;
     out.fill(0);
+
     for (let y = 0; y < rows; y++) {
       const lat = view.lats[Math.min(view.height - 1, y * SAMPLE_STEP)];
-      const gridRow = (lat - GRID.latMin) / GRID.dLat;
-      if (gridRow < -1 || gridRow > GRID_ROWS) continue;
-      for (let x = 0; x < cols; x++) {
-        if (gridCol[x] < -1 || gridCol[x] > GRID_COLS) continue;
-        const v = sampleAt(values, gridRow, gridCol[x]);
-        if (v !== v) continue; // NaN: no data, leave transparent
-        const i = Math.round(toPosition(layer, v) * 255);
-        const o = (y * cols + x) * 4;
-        out[o] = table[i * 4];
-        out[o + 1] = table[i * 4 + 1];
-        out[o + 2] = table[i * 4 + 2];
-        out[o + 3] = table[i * 4 + 3];
+      for (const vr of visibleRegions) {
+        const g = vr.region;
+        const gridRow = (lat - g.latMin) / g.dLat;
+        if (gridRow < -1 || gridRow > g.rows) continue;
+        for (let x = 0; x < cols; x++) {
+          const gridCol = (this.colLons[x] - g.lonMin) / g.dLon;
+          if (gridCol < -1 || gridCol > g.cols) continue;
+          const v = sampleAtRegion(vr.values, g.rows, g.cols, gridRow, gridCol);
+          if (v !== v) continue;
+          const i = Math.round(toPosition(layer, v) * 255);
+          const o = (y * cols + x) * 4;
+          out[o] = table[i * 4];
+          out[o + 1] = table[i * 4 + 1];
+          out[o + 2] = table[i * 4 + 2];
+          out[o + 3] = table[i * 4 + 3];
+        }
       }
     }
 
     this.smallCtx.putImageData(this.imageData, 0, 0);
-    return this.smallCanvas;
+    return {
+      canvas: this.smallCanvas,
+      primaryRegion: visibleRegions[0]?.region ?? FORECAST_REGIONS[0],
+    };
   }
 
   private colorTable(layer: LayerInfo): Uint8ClampedArray {

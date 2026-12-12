@@ -13,7 +13,7 @@ import {
   filterRoadsInBoundary,
 } from './geo/townBoundary';
 import type { TownBoundary } from './geo/townBoundary';
-import { LOWER_48_BOUNDS, isOnLand } from './geo/usLand';
+import { CONUS_BOUNDS, US_ALL_BOUNDS, isOnLand } from './geo/usLand';
 import { fetchAlerts } from './guidance/alerts';
 import { FieldCanvas } from './map/fieldCanvas';
 import { RoadsLayer } from './map/roadsLayer';
@@ -78,17 +78,21 @@ const PLAY_REDRAW_MS = 60;
 // ---------- Map ----------
 
 const bounds = L.latLngBounds(
-  [LOWER_48_BOUNDS.south, LOWER_48_BOUNDS.west],
-  [LOWER_48_BOUNDS.north, LOWER_48_BOUNDS.east]
+  [CONUS_BOUNDS.south, CONUS_BOUNDS.west],
+  [CONUS_BOUNDS.north, CONUS_BOUNDS.east]
+);
+const maxPanBounds = L.latLngBounds(
+  [US_ALL_BOUNDS.south, US_ALL_BOUNDS.west],
+  [US_ALL_BOUNDS.north, US_ALL_BOUNDS.east]
 );
 
 const map = L.map('map', {
   zoomControl: false,
   attributionControl: true,
-  minZoom: 3,
+  minZoom: 2,
   maxZoom: 17,
   zoomSnap: 0.5,
-  maxBounds: bounds.pad(0.4),
+  maxBounds: maxPanBounds.pad(0.25),
   maxBoundsViscosity: 0.9,
   worldCopyJump: false,
 });
@@ -357,7 +361,7 @@ map.on('click', (event: L.LeafletMouseEvent) => {
 
 function pickPoint(name: string, latlng: L.LatLng): void {
   if (!isOnLand(latlng.lat, latlng.lng)) {
-    showToast('This planner covers land in the lower 48 US states.', { durationMs: 3500 });
+    showToast('This planner covers land across all 50 US states.', { durationMs: 3500 });
     return;
   }
   commute.close();

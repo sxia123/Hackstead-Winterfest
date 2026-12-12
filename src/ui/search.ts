@@ -1,9 +1,11 @@
 // US address, landmark, ZIP code & town search (Photon / OSM primary with
 // Open-Meteo fallback), plus reverse geocoding and browser geolocation.
 
-import { LOWER_48_BOUNDS, isOnLand } from '../geo/usLand';
+import { US_ALL_BOUNDS, isOnLand } from '../geo/usLand';
 import { escapeHtml } from '../map/roadsLayer';
 import { getElement } from './dom';
+
+const US_SEARCH_BBOX = '-179.9,18.5,-66.5,71.5';
 
 export interface Place {
   name: string; // Full display name, e.g. "312 College Ave, Ithaca, NY"
@@ -56,6 +58,7 @@ const OPEN_METEO_GEOCODE = 'https://geocoding-api.open-meteo.com/v1/search';
 
 const US_STATE_ABBR: Record<string, string> = {
   Alabama: 'AL',
+  Alaska: 'AK',
   Arizona: 'AZ',
   Arkansas: 'AR',
   California: 'CA',
@@ -65,6 +68,7 @@ const US_STATE_ABBR: Record<string, string> = {
   'District of Columbia': 'DC',
   Florida: 'FL',
   Georgia: 'GA',
+  Hawaii: 'HI',
   Idaho: 'ID',
   Illinois: 'IL',
   Indiana: 'IN',
@@ -279,7 +283,7 @@ async function queryPhoton(query: string, bias?: SearchBias): Promise<Place[]> {
     q: query,
     limit: '10',
     lang: 'en',
-    bbox: `${LOWER_48_BOUNDS.west},${LOWER_48_BOUNDS.south},${LOWER_48_BOUNDS.east},${LOWER_48_BOUNDS.north}`,
+    bbox: US_SEARCH_BBOX,
   });
   if (bias && isOnLand(bias.lat, bias.lon)) {
     params.set('lat', bias.lat.toFixed(4));
@@ -301,10 +305,10 @@ async function queryPhoton(query: string, bias?: SearchBias): Promise<Place[]> {
     const [lon, lat] = coords;
     if (props.countrycode && props.countrycode !== 'US') continue;
     if (
-      lat < LOWER_48_BOUNDS.south ||
-      lat > LOWER_48_BOUNDS.north ||
-      lon < LOWER_48_BOUNDS.west ||
-      lon > LOWER_48_BOUNDS.east
+      lat < US_ALL_BOUNDS.south ||
+      lat > US_ALL_BOUNDS.north ||
+      lon < US_ALL_BOUNDS.west ||
+      lon > US_ALL_BOUNDS.east
     ) {
       continue;
     }

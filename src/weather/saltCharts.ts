@@ -1,5 +1,5 @@
 // Published state DOT salt application-rate charts and winter salting
-// procedures for the lower 48 US states (+ DC).
+// procedures for all 50 US states (+ DC).
 //
 // IMPORTANT: Never invent salt rate numbers. Every rate bracket below comes
 // from a published state DOT manual, FHWA manual, or Clear Roads guidebook,
@@ -463,11 +463,17 @@ function southernState(
 }
 
 /**
- * State-by-state DOT salting procedures for all lower 48 states + DC.
- * Clear Roads membership (39 DOTs) and published state policies reflect
+ * State-by-state DOT salting procedures for all 50 US states + DC.
+ * Clear Roads membership and published state policies reflect
  * Clear Roads, FHWA, and individual state DOT winter manuals.
  */
 export const STATE_PROCEDURES: Record<string, StateProcedure> = {
+  AK: clearRoadsState('AK', 'Alaska', 'AKDOT&PF', {
+    brinePolicy: 'NaCl/MgCl2 brine anti-icing & pre-wetted salt on Southcentral/Southeast highways above 0–15°F',
+    coldPolicy: 'Sub-zero Interior/Northern routes: mechanical snow-pack maintenance, low-temp MgCl2 blends & traction sand',
+    priorityPolicy: 'Prioritize Glenn/Seward/Parks corridors, airport approaches, bridges, and steep coastal grades',
+    sourceUrl: 'https://dot.alaska.gov/',
+  }),
   AL: southernState('AL', 'Alabama', 'ALDOT', {
     brinePolicy: 'Salt brine anti-icing ahead of freezing rain/black ice; targeted spot treatment',
   }),
@@ -499,6 +505,12 @@ export const STATE_PROCEDURES: Record<string, StateProcedure> = {
   }),
   GA: southernState('GA', 'Georgia', 'GDOT', {
     brinePolicy: 'Salt brine anti-icing (30–60 gal/lane-mi) on interstates, bridges, and Metro Atlanta corridors',
+  }),
+  HI: southernState('HI', 'Hawaii', 'HDOT', {
+    brinePolicy: 'High-elevation mountain corridors only (Mauna Kea Access Rd, Saddle Rd, Haleakalā) during rare frosts',
+    coldPolicy: 'Spot treatment with volcanic cinder abrasives, chloride blends, or temporary summit closures',
+    priorityPolicy: 'Monitor high-altitude passes above 6,000 ft during cold upper-level winter troughs',
+    sourceUrl: 'https://hidot.hawaii.gov/',
   }),
   IA: clearRoadsState('IA', 'Iowa', 'Iowa DOT', {
     brinePolicy: '~50 gal/lane-mi salt brine (~110 lb salt eq.) anti-icing + pre-wetted solid salt',

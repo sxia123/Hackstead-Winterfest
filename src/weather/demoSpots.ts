@@ -1,8 +1,7 @@
-// Curated winter case-study towns and live active-storm finder so users
-// and hackathon demos can immediately inspect meaningful road-icing data.
+// Curated winter case-study towns across all 50 US states and live active-storm finder.
 
 import { isOnLand } from '../geo/usLand';
-import { GRID, GRID_COLS, GRID_ROWS, pointReport } from './forecast';
+import { pointReport } from './forecast';
 import type { Forecast } from './forecast';
 import { HIGH_AT, MEDIUM_AT } from './risk';
 
@@ -41,19 +40,27 @@ export const DEMO_PRESETS: DemoPreset[] = [
     zoom: 12,
   },
   {
-    id: 'burlington',
-    name: 'Burlington, Vermont',
-    subtitle: 'Valley terrain & bridge decks',
-    lat: 44.4759,
-    lon: -73.2121,
-    zoom: 12,
-  },
-  {
     id: 'denver',
     name: 'Denver, Colorado',
     subtitle: 'Front Range elevation lapse-rate test',
     lat: 39.7392,
     lon: -104.9903,
+    zoom: 11.5,
+  },
+  {
+    id: 'anchorage',
+    name: 'Anchorage, Alaska',
+    subtitle: 'Subarctic snowpack & coastal ice',
+    lat: 61.2181,
+    lon: -149.9003,
+    zoom: 11.5,
+  },
+  {
+    id: 'honolulu',
+    name: 'Honolulu, Hawaii',
+    subtitle: 'Pacific islands baseline & mountain frost',
+    lat: 21.3069,
+    lon: -157.8583,
     zoom: 11.5,
   },
 ];
@@ -117,8 +124,8 @@ export interface ActiveStormTarget {
 }
 
 /**
- * Scan the loaded US forecast for the spot with the strongest winter road risk
- * right now (or over the next 24h). Prefers a curated town if one has active risk.
+ * Scan all 50 US states in the loaded forecast for the spot with the strongest
+ * winter road risk right now (or over the next 24h).
  */
 export function findActiveStormTarget(fc: Forecast, hour: number): ActiveStormTarget {
   let bestPreset: { preset: DemoPreset; cond: SpotConditionBadge; score: number } | null = null;
@@ -144,7 +151,6 @@ export function findActiveStormTarget(fc: Forecast, hour: number): ActiveStormTa
     };
   }
 
-  // Otherwise scan the lower-48 grid for the strongest active/upcoming winter cell.
   const startH = Math.max(0, Math.round(hour));
   const endH = Math.min(fc.times.length - 1, startH + 24);
   let bestScore = -1;
@@ -155,35 +161,37 @@ export function findActiveStormTarget(fc: Forecast, hour: number): ActiveStormTa
   let bestSnow = 0;
   let bestFrz = false;
 
-  for (let row = 0; row < GRID_ROWS; row++) {
-    const lat = GRID.latMin + row * GRID.dLat;
-    for (let col = 0; col < GRID_COLS; col++) {
-      const lon = GRID.lonMin + col * GRID.dLon;
-      if (!isOnLand(lat, lon)) continue;
-      const cell = row * GRID_COLS + col;
-      const nowIce = fc.iceRisk[startH]?.[cell];
-      if (!(nowIce === nowIce)) continue;
+  for (const regData of fc.regions) {
+    const reg = regData.region;
+    for (let row = 0; row < reg.rows; row++) {
+      const lat = reg.latMin + row * reg.dLat;
+      for (let col = 0; col < reg.cols; col++) {
+        const lon = reg.lonMin + col * reg.dLon;
+        if (!isOnLand(lat, lon)) continue;
+        const cell = row * reg.cols + col;
+        const nowIce = regData.iceRisk[startH]?.[cell];
+        if (!(nowIce === nowIce)) continue;
 
-      let peakIce = nowIce;
-      let snow24 = 0;
-      let hasFrz = fc.freezingRain[startH]?.[cell] === 1;
-      for (let h = startH; h <= endH; h++) {
-        const risk = fc.iceRisk[h]?.[cell] || 0;
-        if (risk > peakIce) peakIce = risk;
-        if (fc.freezingRain[h]?.[cell] === 1) hasFrz = true;
-        if (h > startH) snow24 += fc.snowIn[h]?.[cell] || 0;
-      }
+        let peakIce = nowIce;
+        let snow24 = 0;
+        let hasFrz = regData.freezingRain[startH]?.[cell] === 1;
+        for (let h = startH; h <= endH; h++) {
+          const risk = regData.iceRisk[h]?.[cell] || 0;
+          if (risk > peakIce) peakIce = risk;
+          if (regData.freezingRain[h]?.[cell] === 1) hasFrz = true;
+          if (h > startH) snow24 += regData.snowIn[h]?.[cell] || 0;
+        }
 
-      // Weight current risk higher so the map immediately shows red/amber on arrival.
-      const score = nowIce * 1.4 + peakIce + (hasFrz ? 0.5 : 0) + Math.min(0.4, snow24 * 0.05);
-      if (score > bestScore) {
-        bestScore = score;
-        bestLat = lat;
-        bestLon = lon;
-        bestRisk = peakIce;
-        bestTemp = fc.tempF[startH]?.[cell] ?? 32;
-        bestSnow = snow24;
-        bestFrz = hasFrz;
+        const score = nowIce * 1.4 + peakIce + (hasFrz ? 0.5 : 0) + Math.min(0.4, snow24 * 0.05);
+        if (score > bestScore) {
+          bestScore = score;
+          bestLat = lat;
+          bestLon = lon;
+          bestRisk = peakIce;
+          bestTemp = regData.tempF[startH]?.[cell] ?? 32;
+          bestSnow = snow24;
+          bestFrz = hasFrz;
+        }
       }
     }
   }
@@ -202,7 +210,6 @@ export function findActiveStormTarget(fc: Forecast, hour: number): ActiveStormTa
     };
   }
 
-  // Fallback to Ithaca case study if the entire US is dry/warm.
   const fallback = DEMO_PRESETS[0];
   const cond = evaluateSpot(fc, hour, fallback.lat, fallback.lon);
   return {

@@ -6,8 +6,9 @@
 //     (~3.5°F colder per 1,000 ft of climb, or 6.5°C per km).
 //   - Steep grades (>= 5% slope) lose traction sooner and require priority salting.
 
+import { normalizeUsLon } from '../geo/usLand';
 import type { Road } from '../roads';
-import { GRID } from './forecast';
+import { FORECAST_REGIONS } from './forecast';
 
 const ELEVATION_API = 'https://api.open-meteo.com/v1/elevation';
 const BATCH_SIZE = 100;
@@ -189,16 +190,21 @@ function quantize(value: number, step: number): number {
 }
 
 function surroundingGridCorners(lat: number, lon: number) {
-  const fr = (lat - GRID.latMin) / GRID.dLat;
-  const fc = (lon - GRID.lonMin) / GRID.dLon;
+  const nLon = normalizeUsLon(lon);
+  const reg =
+    FORECAST_REGIONS.find(
+      (g) => lat >= g.latMin && lat <= g.latMax && nLon >= g.lonMin && nLon <= g.lonMax
+    ) ?? FORECAST_REGIONS[0];
+  const fr = (lat - reg.latMin) / reg.dLat;
+  const fc = (nLon - reg.lonMin) / reg.dLon;
   const r0 = Math.floor(fr);
   const c0 = Math.floor(fc);
   const tr = fr - r0;
   const tc = fc - c0;
-  const lat0 = GRID.latMin + r0 * GRID.dLat;
-  const lat1 = lat0 + GRID.dLat;
-  const lon0 = GRID.lonMin + c0 * GRID.dLon;
-  const lon1 = lon0 + GRID.dLon;
+  const lat0 = reg.latMin + r0 * reg.dLat;
+  const lat1 = lat0 + reg.dLat;
+  const lon0 = reg.lonMin + c0 * reg.dLon;
+  const lon1 = lon0 + reg.dLon;
   return [
     { lat: lat0, lon: lon0, weight: (1 - tr) * (1 - tc) },
     { lat: lat0, lon: lon1, weight: (1 - tr) * tc },

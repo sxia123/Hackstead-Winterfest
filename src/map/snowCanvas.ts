@@ -11,7 +11,8 @@
 // 3. If nothing is falling on screen, the animation stops to save battery.
 
 import type L from 'leaflet';
-import { GRID, blendHours, sampleAt } from '../weather/forecast';
+import { normalizeUsLon } from '../geo/usLand';
+import { blendHours, sampleAtRegion } from '../weather/forecast';
 import type { Forecast } from '../weather/forecast';
 import { fitCanvas, isLandPixel } from './view';
 import type { ViewGeometry } from './view';
@@ -104,15 +105,35 @@ export class SnowCanvas {
     this.start();
   }
 
-  /** New hour on the timeline: look up where it's snowing now. */
+  /** New hour on the timeline: look up where it's snowing across visible regions. */
   updateSnow(fc: Forecast, hour: number): void {
     const view = this.view;
     if (!view) return;
     const cols = Math.ceil(view.width / CELL);
     const rows = Math.ceil(view.height / CELL);
     this.cols = cols;
-    const snowGrid = blendHours(fc.snowIn, hour);
-    const iceGrid = blendHours(fc.freezingRain, Math.round(hour));
+
+    const viewLatMin = view.lats[view.height - 1];
+    const viewLatMax = view.lats[0];
+    const viewLonMin = normalizeUsLon(view.lons[0]);
+    const viewLonMax = normalizeUsLon(view.lons[view.width - 1]);
+    const iceHour = Math.round(hour);
+
+    const regions = fc.regions
+      .filter((r) => {
+        const g = r.region;
+        return (
+          viewLatMax >= g.latMin - g.dLat &&
+          viewLatMin <= g.latMax + g.dLat &&
+          viewLonMax >= g.lonMin - g.dLon &&
+          viewLonMin <= g.lonMax + g.dLon
+        );
+      })
+      .map((r) => ({
+        region: r.region,
+        snowGrid: blendHours(r.snowIn, hour),
+        iceGrid: blendHours(r.freezingRain, iceHour),
+      }));
 
     const snowCells: number[] = [];
     const snowWeights: number[] = [];
@@ -122,21 +143,35 @@ export class SnowCanvas {
     let iceSum = 0;
     for (let r = 0; r < rows; r++) {
       const py = Math.min(view.height - 1, r * CELL + CELL / 2);
-      const gridRow = (view.lats[py] - GRID.latMin) / GRID.dLat;
+      const lat = view.lats[py];
       for (let c = 0; c < cols; c++) {
         const px = Math.min(view.width - 1, c * CELL + CELL / 2);
         if (!isLandPixel(view, px, py)) continue;
-        const gridCol = (view.lons[px] - GRID.lonMin) / GRID.dLon;
-        const freezing = sampleAt(iceGrid, gridRow, gridCol);
+        const lon = normalizeUsLon(view.lons[px]);
+
+        let freezing = NaN;
+        let rate = NaN;
+        for (const reg of regions) {
+          const g = reg.region;
+          const fr = (lat - g.latMin) / g.dLat;
+          const fcCol = (lon - g.lonMin) / g.dLon;
+          if (fr < 0 || fcCol < 0 || fr > g.rows - 1 || fcCol > g.cols - 1) continue;
+          const f = sampleAtRegion(reg.iceGrid, g.rows, g.cols, fr, fcCol);
+          const s = sampleAtRegion(reg.snowGrid, g.rows, g.cols, fr, fcCol);
+          if (f === f || s === s) {
+            freezing = f;
+            rate = s;
+            break;
+          }
+        }
+
         if (freezing >= FREEZING_MIN) {
           iceCells.push(r * cols + c);
           iceWeights.push(freezing);
           iceSum += freezing;
           continue; // freezing rain wins over snow in the same square
         }
-        const rate = sampleAt(snowGrid, gridRow, gridCol);
         if (!(rate >= LIGHTEST_SNOW_IN)) continue; // also skips NaN
-        // Square root: light snow still shows a few flakes.
         const strength = Math.min(1, Math.sqrt(rate / HEAVY_SNOW_IN));
         snowCells.push(r * cols + c);
         snowWeights.push(strength);

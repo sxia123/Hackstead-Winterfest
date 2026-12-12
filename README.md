@@ -2,7 +2,7 @@
 
 A mobile-friendly winter storm, commute ice-risk, and county/town DOT salt dispatch web app built for **Hackstead Winterfest** (*Winter Emergency Services*).
 
-Designed as a zero-sensor decision support tool for both everyday drivers and county/municipal road crews across the lower 48 US states: switch between **Driver** mode (plain-English road risk, A → B commute checker, 48-hour driving windows, saved home town) and **Crew** mode (official US town & county borders, All roads vs. County-salted jurisdiction filter, 48-state DOT salt tonnage & truckload estimates, and CSV dispatch export).
+Designed as a zero-sensor decision support tool for both everyday drivers and county/municipal road crews across all 50 US states (+ DC): switch between **Driver** mode (plain-English road risk, A → B commute checker, 48-hour driving windows, saved home town) and **Crew** mode (official US town & county borders, All roads vs. County-salted jurisdiction filter, 50-state DOT salt tonnage & truckload estimates, and CSV dispatch export).
 
 > **Disclaimer:** This app provides planning estimates from forecast and terrain data, not an exact road-ice forecast. Always follow official National Weather Service warnings and local emergency guidance.
 
@@ -12,7 +12,7 @@ Designed as a zero-sensor decision support tool for both everyday drivers and co
 
 - **Driver Mode vs. Crew / County Mode** (`src/ui/mode.ts`, `src/ui/saltCalculator.ts`, `src/ui/infoCard.ts`)
   - **Driver mode** (default): Plain-English safety language (*Avoid / Caution / OK*), **48-hour Best / Worst Time to Drive** summaries, one-tap **Save My Home Town** (persisted in `localStorage` and auto-loaded on return), and hidden DOT salt jargon.
-  - **Crew / County mode**: Full lower-48 state DOT salt application rates, single-pass tonnage & 10-ton truckload estimates, **Town** and official **County** border loading, and RFC-4180 dispatch CSV export.
+  - **Crew / County mode**: Full 50-state DOT salt application rates, single-pass tonnage & 10-ton truckload estimates, **Town** and official **County** border loading, and RFC-4180 dispatch CSV export.
 - **Check My Commute (A → B Route Ice Checker)** (`src/routing/commute.ts`, `src/ui/commute.ts`)
   - Enter any two US towns to fetch a real driving route via OSRM, sample high-resolution local weather and terrain elevation along the drive, highlight slick segments and steep grades directly on the map, and see a 48-hour driving window that updates live as you scrub the timeline.
 - **High-Resolution Local Weather & Pavement Energy-Balance Physics** (`src/weather/localForecast.ts`, `src/weather/risk.ts`, `src/weather/elevation.ts`)
