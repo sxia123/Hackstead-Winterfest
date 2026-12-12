@@ -4,6 +4,8 @@ A mobile-friendly winter storm, commute ice-risk, and county/town DOT salt dispa
 
 Designed as a zero-sensor decision support tool for both everyday drivers and county/municipal road crews across all 50 US states (+ DC): switch between **Driver** mode (plain-English road risk, A → B commute checker, 48-hour driving windows, saved home town) and **Crew** mode (official US town & county borders, All roads vs. County-salted jurisdiction filter, 50-state DOT salt tonnage & truckload estimates, and CSV dispatch export).
 
+> **User Guide:** See [USER_MANUAL.md](USER_MANUAL.md) for step-by-step instructions covering Driver Mode, Commute Checking, County DOT dispatch, and the road-ice physics model.
+>
 > **Disclaimer:** This app provides planning estimates from forecast and terrain data, not an exact road-ice forecast. Always follow official National Weather Service warnings and local emergency guidance.
 
 ---

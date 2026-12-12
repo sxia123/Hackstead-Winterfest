@@ -1,16 +1,33 @@
-// US address, landmark, ZIP code & town search (Photon / OSM primary with
-// Open-Meteo fallback), plus reverse geocoding and browser geolocation.
+// Google Maps-style instant autocomplete for US addresses, POIs, ZIP codes & towns.
+// Uses OSM Photon (with smart local proximity bias & in-memory cache), Open-Meteo
+// fallback, recent-search history, Home/GPS quick picks, and bold match highlights.
 
 import { US_ALL_BOUNDS, isOnLand } from '../geo/usLand';
 import { escapeHtml } from '../map/roadsLayer';
 import { getElement } from './dom';
+import { iconHtml } from './icons';
+import type { IconName } from './icons';
+import type { HomePlace } from './mode';
 
 const US_SEARCH_BBOX = '-179.9,18.5,-66.5,71.5';
+const RECENT_KEY = 'recent-searches-v1';
+const MAX_RECENT = 5;
+const DEBOUNCE_MS = 120;
+
+export type PlaceKind =
+  | 'address'
+  | 'place'
+  | 'city'
+  | 'postcode'
+  | 'recent'
+  | 'home'
+  | 'gps';
 
 export interface Place {
   name: string; // Full display name, e.g. "312 College Ave, Ithaca, NY"
   label?: string; // Primary line for autocomplete, e.g. "312 College Ave"
   sublabel?: string; // Secondary line, e.g. "Ithaca, NY 14850"
+  kind?: PlaceKind;
   lat: number;
   lon: number;
 }
@@ -18,6 +35,7 @@ export interface Place {
 export interface SearchBias {
   lat: number;
   lon: number;
+  zoom?: number;
 }
 
 interface PhotonProperties {
@@ -50,6 +68,14 @@ interface OpenMeteoGeocodeResult {
   latitude: number;
   longitude: number;
   admin1?: string;
+}
+
+interface QuickPickRow {
+  type: 'gps' | 'place';
+  icon: IconName;
+  title: string;
+  sub: string;
+  place?: Place;
 }
 
 const PHOTON_API = 'https://photon.komoot.io/api/';
@@ -110,6 +136,23 @@ const US_STATE_ABBR: Record<string, string> = {
   Wyoming: 'WY',
 };
 
+const STATE_SUFFIX_RE = new RegExp(
+  `[,\\s]+(${Object.entries(US_STATE_ABBR)
+    .flatMap(([name, abbr]) => [abbr, name.replace(/\s+/g, '\\s+')])
+    .join('|')})$`,
+  'i'
+);
+
+const STARTER_PLACES: Place[] = [
+  { name: 'Anchorage, AK', label: 'Anchorage', sublabel: 'Alaska · Active winter conditions', kind: 'city', lat: 61.2181, lon: -149.9003 },
+  { name: 'Ithaca, NY', label: 'Ithaca', sublabel: 'New York · Hills & bridges', kind: 'city', lat: 42.444, lon: -76.5019 },
+  { name: 'Denver, CO', label: 'Denver', sublabel: 'Colorado · Elevation test', kind: 'city', lat: 39.7392, lon: -104.9903 },
+];
+
+// Session cache for instant autocomplete on backspace or repeat queries.
+const queryCache = new Map<string, Place[]>();
+
+const searchBox = document.querySelector<HTMLElement>('.search')!;
 const input = getElement('search-input', HTMLInputElement);
 const list = getElement('search-results', HTMLUListElement);
 const locateBtn = getElement('locate-btn', HTMLButtonElement);
@@ -117,29 +160,135 @@ const locateBtn = getElement('locate-btn', HTMLButtonElement);
 export function setupSearch(
   onPick: (place: Place) => void,
   onError: (msg: string) => void,
-  getBias?: () => SearchBias | null
+  getBias?: () => SearchBias | null,
+  getHome?: () => HomePlace | null
 ): void {
   let results: Place[] = [];
+  let quickRows: QuickPickRow[] = [];
+  let dropdownMode: 'quick' | 'search' = 'quick';
   let activeIdx = -1;
   let timer = 0;
   let requestId = 0;
+  let activeAbort: AbortController | null = null;
+
+  function renderQuickPicks(): void {
+    const rows: QuickPickRow[] = [
+      {
+        type: 'gps',
+        icon: 'locate',
+        title: 'Your location',
+        sub: 'Use current GPS position',
+      },
+    ];
+    const home = getHome?.();
+    if (home) {
+      rows.push({
+        type: 'place',
+        icon: 'house',
+        title: home.name,
+        sub: 'Saved home town',
+        place: { name: home.name, label: home.name, sublabel: 'Saved home town', kind: 'home', lat: home.lat, lon: home.lon },
+      });
+    }
+    const recents = loadRecentPlaces();
+    for (const r of recents.slice(0, 4)) {
+      if (home && Math.abs(r.lat - home.lat) < 0.01 && Math.abs(r.lon - home.lon) < 0.01) continue;
+      rows.push({
+        type: 'place',
+        icon: 'clock',
+        title: r.label ?? r.name,
+        sub: r.sublabel ?? 'Recent search',
+        place: { ...r, kind: 'recent' },
+      });
+    }
+    if (recents.length === 0) {
+      for (const s of STARTER_PLACES) {
+        if (home && Math.abs(s.lat - home.lat) < 0.01 && Math.abs(s.lon - home.lon) < 0.01) continue;
+        rows.push({
+          type: 'place',
+          icon: 'pin',
+          title: s.label ?? s.name,
+          sub: s.sublabel ?? s.name,
+          place: s,
+        });
+      }
+    }
+
+    quickRows = rows;
+    dropdownMode = 'quick';
+    activeIdx = -1;
+    list.innerHTML = rows
+      .map(
+        (r, i) => `
+          <li role="option" data-quick="${i}">
+            <span class="search__row-icon">${iconHtml(r.icon, 15)}</span>
+            <span class="search__row-text">
+              <span class="search__main">${escapeHtml(r.title)}</span>
+              <span class="search__sub">${escapeHtml(r.sub)}</span>
+            </span>
+          </li>
+        `
+      )
+      .join('');
+    openList();
+  }
+
+  function runAutocomplete(query: string): void {
+    const bias = getBias?.() ?? undefined;
+    const cached = getCachedPlaces(query, bias);
+    if (cached) {
+      results = cached;
+      dropdownMode = 'search';
+      activeIdx = -1;
+      renderResults(query);
+      return;
+    }
+
+    activeAbort?.abort();
+    const controller = new AbortController();
+    activeAbort = controller;
+    const id = ++requestId;
+    searchBox.classList.add('is-busy');
+
+    timer = window.setTimeout(async () => {
+      try {
+        const found = await geocodeUsPlaces(query, bias, controller.signal);
+        if (id !== requestId || controller.signal.aborted) return;
+        results = found;
+        dropdownMode = 'search';
+        activeIdx = -1;
+        renderResults(query);
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        onError('Search is not working right now. Try again in a moment.');
+      } finally {
+        if (id === requestId) searchBox.classList.remove('is-busy');
+      }
+    }, DEBOUNCE_MS);
+  }
+
+  input.addEventListener('focus', () => {
+    const q = input.value.trim();
+    if (q.length < 2) {
+      renderQuickPicks();
+    } else if (results.length > 0) {
+      dropdownMode = 'search';
+      renderResults(q);
+    } else {
+      runAutocomplete(q);
+    }
+  });
 
   input.addEventListener('input', () => {
     window.clearTimeout(timer);
     const query = input.value.trim();
-    if (query.length < 2) return close();
-    timer = window.setTimeout(async () => {
-      const id = ++requestId;
-      try {
-        const found = await geocodeUsPlaces(query, getBias?.() ?? undefined);
-        if (id !== requestId) return;
-        results = found;
-        activeIdx = -1;
-        render();
-      } catch {
-        onError('Search is not working right now. Try again in a moment.');
-      }
-    }, 240);
+    if (query.length < 2) {
+      activeAbort?.abort();
+      searchBox.classList.remove('is-busy');
+      renderQuickPicks();
+      return;
+    }
+    runAutocomplete(query);
   });
 
   input.addEventListener('keydown', (event) => {
@@ -147,7 +296,8 @@ export function setupSearch(
       close();
       return;
     }
-    if (list.hidden || results.length === 0) {
+    const count = dropdownMode === 'quick' ? quickRows.length : results.length;
+    if (list.hidden || count === 0) {
       if (event.key === 'Enter' && input.value.trim().length >= 2) {
         void (async () => {
           try {
@@ -162,31 +312,57 @@ export function setupSearch(
     }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      activeIdx = (activeIdx + 1) % results.length;
+      activeIdx = (activeIdx + 1) % count;
       highlightActive();
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      activeIdx = activeIdx <= 0 ? results.length - 1 : activeIdx - 1;
+      activeIdx = activeIdx <= 0 ? count - 1 : activeIdx - 1;
       highlightActive();
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      const target = results[activeIdx >= 0 ? activeIdx : 0];
-      if (target) pick(target);
+      if (dropdownMode === 'quick') {
+        const target = quickRows[activeIdx >= 0 ? activeIdx : 0];
+        if (target) chooseQuickRow(target);
+      } else {
+        const target = results[activeIdx >= 0 ? activeIdx : 0];
+        if (target) pick(target);
+      }
     }
+  });
+
+  list.addEventListener('mousedown', (event) => {
+    // Keep input focused cleanly until click completes.
+    event.preventDefault();
   });
 
   list.addEventListener('click', (event) => {
     const item = (event.target as HTMLElement).closest('li');
-    if (item?.dataset.index) pick(results[Number(item.dataset.index)]);
+    if (!item) return;
+    if (item.dataset.quick !== undefined) {
+      const target = quickRows[Number(item.dataset.quick)];
+      if (target) chooseQuickRow(target);
+      return;
+    }
+    if (item.dataset.index !== undefined) {
+      const target = results[Number(item.dataset.index)];
+      if (target) pick(target);
+    }
   });
 
   document.addEventListener('pointerdown', (event) => {
     if (!(event.target as HTMLElement).closest('.search')) close();
   });
 
-  locateBtn.addEventListener('click', () => {
+  document.addEventListener('focusin', (event) => {
+    if (!(event.target as HTMLElement).closest('.search')) close();
+  });
+
+  locateBtn.addEventListener('click', triggerGpsLocate);
+
+  function triggerGpsLocate(): void {
     if (!navigator.geolocation) return onError('Your browser cannot share your location.');
     locateBtn.classList.add('is-busy');
+    close();
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         const { latitude: lat, longitude: lon } = pos.coords;
@@ -204,26 +380,40 @@ export function setupSearch(
       },
       { enableHighAccuracy: false, timeout: 10000 }
     );
-  });
+  }
 
-  function render(): void {
+  function chooseQuickRow(row: QuickPickRow): void {
+    if (row.type === 'gps') {
+      triggerGpsLocate();
+    } else if (row.place) {
+      pick(row.place);
+    }
+  }
+
+  function renderResults(query: string): void {
     if (results.length === 0) {
       list.innerHTML = '<li class="search__empty">No US addresses or places found</li>';
     } else {
-      list.innerHTML = results.map((r, i) => renderSuggestionItem(r, i)).join('');
+      list.innerHTML = results.map((r, i) => renderSuggestionItem(r, i, query)).join('');
     }
-    list.hidden = false;
+    openList();
   }
 
   function highlightActive(): void {
-    list.querySelectorAll<HTMLLIElement>('li[data-index]').forEach((li) => {
-      const selected = Number(li.dataset.index) === activeIdx;
+    list.querySelectorAll<HTMLLIElement>('li[role="option"]').forEach((li, i) => {
+      const selected = i === activeIdx;
       li.classList.toggle('is-active', selected);
       if (selected) li.scrollIntoView({ block: 'nearest' });
     });
   }
 
+  function openList(): void {
+    list.hidden = false;
+    searchBox.classList.add('is-open');
+  }
+
   function pick(place: Place): void {
+    saveRecentPlace(place);
     input.value = place.name;
     input.blur();
     close();
@@ -232,33 +422,154 @@ export function setupSearch(
 
   function close(): void {
     list.hidden = true;
+    searchBox.classList.remove('is-open');
     activeIdx = -1;
   }
 }
 
-export function renderSuggestionItem(place: Place, index: number): string {
-  const title = escapeHtml(place.label ?? place.name);
+export function renderSuggestionItem(place: Place, index: number, query = ''): string {
+  const iconName = iconForPlaceKind(place.kind);
+  const titleHtml = highlightMatch(place.label ?? place.name, query);
   const sub = place.sublabel ? `<span class="search__sub">${escapeHtml(place.sublabel)}</span>` : '';
-  return `<li role="option" data-index="${index}"><span class="search__main">${title}</span>${sub}</li>`;
+  return `
+    <li role="option" data-index="${index}">
+      <span class="search__row-icon">${iconHtml(iconName, 15)}</span>
+      <span class="search__row-text">
+        <span class="search__main">${titleHtml}</span>
+        ${sub}
+      </span>
+    </li>
+  `;
+}
+
+function iconForPlaceKind(kind?: PlaceKind): IconName {
+  if (kind === 'recent') return 'clock';
+  if (kind === 'home') return 'house';
+  if (kind === 'gps') return 'locate';
+  if (kind === 'place') return 'building';
+  return 'pin';
+}
+
+function highlightMatch(text: string, query: string): string {
+  const tokens = query
+    .trim()
+    .split(/[\s,]+/)
+    .filter((t) => t.length >= 2)
+    .slice(0, 4);
+  if (tokens.length === 0) return escapeHtml(text);
+
+  const escapedTokens = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const re = new RegExp(`(${escapedTokens.join('|')})`, 'ig');
+  let out = '';
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      out += escapeHtml(text.slice(lastIdx, match.index));
+    }
+    out += `<mark class="search__match">${escapeHtml(match[0])}</mark>`;
+    lastIdx = match.index + match[0].length;
+    if (match[0].length === 0) break;
+  }
+  if (lastIdx < text.length) out += escapeHtml(text.slice(lastIdx));
+  return out;
+}
+
+export function loadRecentPlaces(): Place[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Partial<Place>[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (p): p is Place =>
+          typeof p.name === 'string' &&
+          typeof p.lat === 'number' &&
+          typeof p.lon === 'number' &&
+          Number.isFinite(p.lat) &&
+          Number.isFinite(p.lon)
+      )
+      .slice(0, MAX_RECENT);
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentPlace(place: Place): void {
+  if (!place.name || place.name === 'Your location') return;
+  try {
+    const current = loadRecentPlaces().filter(
+      (p) =>
+        p.name.toLowerCase() !== place.name.toLowerCase() &&
+        (Math.abs(p.lat - place.lat) > 0.002 || Math.abs(p.lon - place.lon) > 0.002)
+    );
+    const entry: Place = {
+      name: place.name,
+      label: place.label,
+      sublabel: place.sublabel,
+      kind: 'recent',
+      lat: place.lat,
+      lon: place.lon,
+    };
+    const next = [entry, ...current].slice(0, MAX_RECENT);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage limits.
+  }
+}
+
+function shouldUseLocalBias(query: string, bias?: SearchBias): boolean {
+  if (!bias || !isOnLand(bias.lat, bias.lon)) return false;
+  if (typeof bias.zoom === 'number' && bias.zoom < 8) return false;
+  // Don't override explicit city+state searches like "Buffalo NY" with local streets.
+  if (!/^\d/.test(query) && STATE_SUFFIX_RE.test(query)) return false;
+  return true;
+}
+
+function cacheKey(query: string, bias?: SearchBias): string {
+  const useBias = shouldUseLocalBias(query, bias);
+  const bKey = useBias && bias ? `@${bias.lat.toFixed(1)},${bias.lon.toFixed(1)}` : '';
+  return `${query.toLowerCase()}${bKey}`;
+}
+
+function getCachedPlaces(query: string, bias?: SearchBias): Place[] | null {
+  return queryCache.get(cacheKey(query, bias)) ?? null;
 }
 
 /**
  * Search US street addresses, POIs, landmarks, ZIP codes, and towns.
- * Uses OSM Photon (with US bounding box + optional proximity bias) and falls
- * back to Open-Meteo town search if Photon fails or yields no results.
+ * Uses OSM Photon (with smart proximity bias) and falls back cleanly to Open-Meteo.
  */
-export async function geocodeUsPlaces(query: string, bias?: SearchBias): Promise<Place[]> {
+export async function geocodeUsPlaces(
+  query: string,
+  bias?: SearchBias,
+  signal?: AbortSignal
+): Promise<Place[]> {
   const trimmed = query.trim();
   if (trimmed.length < 2) return [];
 
+  const key = cacheKey(trimmed, bias);
+  const hit = queryCache.get(key);
+  if (hit) return hit;
+
+  let found: Place[] = [];
   try {
-    const photonResults = await queryPhoton(trimmed, bias);
-    if (photonResults.length > 0) return photonResults;
-  } catch {
-    // Fall through to Open-Meteo geocoder below.
+    found = await queryPhoton(trimmed, bias, signal);
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
   }
 
-  return queryOpenMeteoFallback(trimmed);
+  if (found.length === 0) {
+    found = await queryOpenMeteoFallback(trimmed, signal);
+  }
+
+  if (queryCache.size >= 40) {
+    const oldest = queryCache.keys().next().value;
+    if (oldest) queryCache.delete(oldest);
+  }
+  queryCache.set(key, found);
+  return found;
 }
 
 /** Resolve a coordinate pair to a readable US street or town name. */
@@ -278,23 +589,35 @@ export async function reverseGeocodePlace(lat: number, lon: number): Promise<str
   }
 }
 
-async function queryPhoton(query: string, bias?: SearchBias): Promise<Place[]> {
+async function queryPhoton(
+  query: string,
+  bias?: SearchBias,
+  externalSignal?: AbortSignal
+): Promise<Place[]> {
   const params = new URLSearchParams({
     q: query,
     limit: '10',
     lang: 'en',
     bbox: US_SEARCH_BBOX,
   });
-  if (bias && isOnLand(bias.lat, bias.lon)) {
+  if (shouldUseLocalBias(query, bias) && bias) {
     params.set('lat', bias.lat.toFixed(4));
     params.set('lon', bias.lon.toFixed(4));
-    params.set('location_bias_scale', '0.3');
+    params.set('location_bias_scale', '0.18');
   }
 
-  const res = await fetch(`${PHOTON_API}?${params}`, { signal: AbortSignal.timeout(5500) });
+  const timeoutSignal = AbortSignal.timeout(5500);
+  const signal = externalSignal ? AbortSignal.any([externalSignal, timeoutSignal]) : timeoutSignal;
+
+  const res = await fetch(`${PHOTON_API}?${params}`, { signal });
   if (!res.ok) throw new Error(`Geocoding returned ${res.status}`);
+  const contentType = res.headers.get('content-type') ?? '';
+  if (!contentType.includes('json')) {
+    throw new Error('Geocoder returned non-JSON response');
+  }
   const json: PhotonResponse = await res.json();
 
+  const isZipQuery = /^\d{5}$/.test(query);
   const out: Place[] = [];
   const seenLabels = new Set<string>();
 
@@ -316,7 +639,6 @@ async function queryPhoton(query: string, bias?: SearchBias): Promise<Place[]> {
     const place = formatPhotonPlace(props, lat, lon);
     const dedupeKey = `${place.label?.toLowerCase() ?? ''}|${place.sublabel?.toLowerCase() ?? ''}`;
     if (seenLabels.has(dedupeKey)) continue;
-    // Skip near-duplicate house nodes within ~150 m on the same street
     const nearDuplicate = out.some(
       (existing) =>
         existing.label === place.label &&
@@ -330,6 +652,9 @@ async function queryPhoton(query: string, bias?: SearchBias): Promise<Place[]> {
     if (out.length >= 6) break;
   }
 
+  if (isZipQuery) {
+    out.sort((a, b) => Number(b.kind === 'postcode') - Number(a.kind === 'postcode'));
+  }
   return out;
 }
 
@@ -337,24 +662,36 @@ function formatPhotonPlace(p: PhotonProperties, lat: number, lon: number): Place
   const stateAbbr = p.state ? (US_STATE_ABBR[p.state] ?? p.state) : '';
   const city = p.city ?? p.town ?? p.village ?? p.locality ?? p.district ?? '';
 
-  // Primary line: street address ("312 College Ave"), POI name, ZIP, or city name.
   let label = p.name?.trim() ?? '';
-  if (p.housenumber && p.street) {
+  let kind: PlaceKind = 'place';
+
+  if (p.osm_value === 'postcode') {
+    kind = 'postcode';
+  } else if (p.type === 'city' || p.type === 'town' || p.type === 'district' || p.osm_value === 'city' || p.osm_value === 'town' || p.osm_value === 'village') {
+    kind = 'city';
+  } else if (p.housenumber && p.street) {
     const streetLine = `${p.housenumber} ${p.street}`;
-    // If name is identical or just the house number, display clean street line;
-    // if name is a POI ("Walmart Supercenter"), keep POI name first.
     if (!label || label === p.housenumber || label.toLowerCase() === streetLine.toLowerCase()) {
       label = streetLine;
+      kind = 'address';
+    } else {
+      kind = 'place';
     }
-  } else if (!label && p.street) {
-    label = p.street;
-  } else if (!label && city) {
-    label = city;
-  } else if (!label && p.postcode) {
-    label = p.postcode;
+  } else if (p.type === 'street') {
+    kind = 'address';
   }
 
-  // Secondary context line: e.g. "Ithaca, NY 14850" or "Fairgrounds Pkwy · Ithaca, NY"
+  if (!label && p.street) {
+    label = p.street;
+    kind = 'address';
+  } else if (!label && city) {
+    label = city;
+    kind = 'city';
+  } else if (!label && p.postcode) {
+    label = p.postcode;
+    kind = 'postcode';
+  }
+
   const subParts: string[] = [];
   if (p.name && p.street && !label.includes(p.street) && !(p.housenumber && label === `${p.housenumber} ${p.street}`)) {
     subParts.push(p.housenumber ? `${p.housenumber} ${p.street}` : p.street);
@@ -377,13 +714,13 @@ function formatPhotonPlace(p: PhotonProperties, lat: number, lon: number): Place
     name: fullName,
     label: label || fullName,
     sublabel: sublabel || undefined,
+    kind,
     lat,
     lon,
   };
 }
 
-async function queryOpenMeteoFallback(query: string): Promise<Place[]> {
-  // Open-Meteo only matches bare city names well, so strip trailing ", ST" if typed.
+async function queryOpenMeteoFallback(query: string, signal?: AbortSignal): Promise<Place[]> {
   const cityOnly = query.split(',')[0].trim();
   const params = new URLSearchParams({
     name: cityOnly || query,
@@ -393,7 +730,7 @@ async function queryOpenMeteoFallback(query: string): Promise<Place[]> {
     format: 'json',
   });
   const response = await fetch(`${OPEN_METEO_GEOCODE}?${params}`, {
-    signal: AbortSignal.timeout(5000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
   });
   if (!response.ok) throw new Error(`Geocoding returned ${response.status}`);
   const json: { results?: OpenMeteoGeocodeResult[] } = await response.json();
@@ -405,6 +742,7 @@ async function queryOpenMeteoFallback(query: string): Promise<Place[]> {
         name: abbr ? `${r.name}, ${abbr}` : r.name,
         label: r.name,
         sublabel: r.admin1 || undefined,
+        kind: 'city',
         lat: r.latitude,
         lon: r.longitude,
       };

@@ -5,13 +5,17 @@
 // To add one, import it below and give it a short name in ICONS.
 
 import {
+  Building2,
   Car,
   ChevronRight,
   CircleCheck,
+  Clock,
   CloudHail,
   CloudSnow,
+  Crosshair,
   ExternalLink,
   House,
+  MapPin,
   Moon,
   MountainSnow,
   Phone,
@@ -28,13 +32,17 @@ import {
 } from 'lucide';
 
 const ICONS = {
+  building: Building2,
   car: Car,
   chevron: ChevronRight,
   check: CircleCheck,
+  clock: Clock,
   freezingRain: CloudHail,
   cloudSnow: CloudSnow,
+  locate: Crosshair,
   external: ExternalLink,
   house: House,
+  pin: MapPin,
   moon: Moon,
   depth: MountainSnow,
   phone: Phone,
@@ -60,6 +68,10 @@ export function icon(name: IconName, size = 18, strokeWidth = 1.75): SVGElement 
   });
   svg.classList.add('icon');
   return svg;
+}
+
+export function iconHtml(name: IconName, size = 16, strokeWidth = 1.8): string {
+  return icon(name, size, strokeWidth).outerHTML;
 }
 
 /**

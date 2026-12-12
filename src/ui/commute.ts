@@ -10,8 +10,16 @@ import type { CommuteReport, EvaluatedSegment, LoadedCommute, RouteEndpoint } fr
 import type { Forecast } from '../weather/forecast';
 import { RISK_LEVELS } from '../weather/risk';
 import { formatHour, getElement } from './dom';
+import { iconHtml } from './icons';
+import type { IconName } from './icons';
 import type { HomePlace } from './mode';
-import { geocodeUsPlaces, renderSuggestionItem, reverseGeocodePlace } from './search';
+import {
+  geocodeUsPlaces,
+  loadRecentPlaces,
+  renderSuggestionItem,
+  reverseGeocodePlace,
+  saveRecentPlace,
+} from './search';
 import type { Place, SearchBias } from './search';
 import { formatDistanceMi, formatTemp } from './units';
 import type { UnitSystem } from './units';
@@ -35,9 +43,10 @@ export interface CommuteController {
 
 interface QuickActionItem {
   kind: 'gps' | 'place';
+  icon: IconName;
   title: string;
   sub: string;
-  place?: RouteEndpoint;
+  place?: Place;
 }
 
 export function setupCommutePanel(
@@ -183,6 +192,8 @@ export function setupCommutePanel(
       toPlace = end;
       fromInput.value = start.name;
       toInput.value = end.name;
+      saveRecentPlace(start);
+      saveRecentPlace(end);
 
       const loaded = await fetchCommuteRoute(start, end);
       activeCommute = loaded;
@@ -460,22 +471,36 @@ function wireAutocomplete(
   onSelect: (place: Place) => void,
   onError: (msg: string) => void
 ): void {
+  const fieldBox = input.closest<HTMLElement>('.commute-field')!;
   let timer = 0;
   let reqId = 0;
+  let activeAbort: AbortController | null = null;
   let items: Place[] = [];
   let quickItems: QuickActionItem[] = [];
   let mode: 'quick' | 'search' = 'quick';
   let activeIdx = -1;
 
+  function openList(): void {
+    list.hidden = false;
+    fieldBox.classList.add('is-open');
+  }
+
+  function closeList(): void {
+    list.hidden = true;
+    fieldBox.classList.remove('is-open');
+    activeIdx = -1;
+  }
+
   function renderQuickSuggestions(): void {
     const ctx = getContext();
     quickItems = [
-      { kind: 'gps', title: 'Your current location', sub: 'Use GPS' },
+      { kind: 'gps', icon: 'locate', title: 'Your location', sub: 'Use current GPS position' },
     ];
     if (ctx.home) {
       quickItems.push({
         kind: 'place',
-        title: `Home · ${ctx.home.name}`,
+        icon: 'house',
+        title: ctx.home.name,
         sub: 'Saved home town',
         place: { name: ctx.home.name, lat: ctx.home.lat, lon: ctx.home.lon },
       });
@@ -488,20 +513,40 @@ function wireAutocomplete(
     ) {
       quickItems.push({
         kind: 'place',
+        icon: 'pin',
         title: ctx.picked.name,
         sub: 'Selected map pin',
         place: ctx.picked,
+      });
+    }
+    for (const r of loadRecentPlaces().slice(0, 3)) {
+      const dupHome = ctx.home && Math.abs(r.lat - ctx.home.lat) < 0.01 && Math.abs(r.lon - ctx.home.lon) < 0.01;
+      const dupPicked = ctx.picked && Math.abs(r.lat - ctx.picked.lat) < 0.01 && Math.abs(r.lon - ctx.picked.lon) < 0.01;
+      if (dupHome || dupPicked) continue;
+      quickItems.push({
+        kind: 'place',
+        icon: 'clock',
+        title: r.label ?? r.name,
+        sub: r.sublabel ?? 'Recent search',
+        place: r,
       });
     }
     mode = 'quick';
     activeIdx = -1;
     list.innerHTML = quickItems
       .map(
-        (q, i) =>
-          `<li role="option" data-quick="${i}"><span class="search__main">${escapeHtml(q.title)}</span><span class="search__sub">${escapeHtml(q.sub)}</span></li>`
+        (q, i) => `
+          <li role="option" data-quick="${i}">
+            <span class="search__row-icon">${iconHtml(q.icon, 15)}</span>
+            <span class="search__row-text">
+              <span class="search__main">${escapeHtml(q.title)}</span>
+              <span class="search__sub">${escapeHtml(q.sub)}</span>
+            </span>
+          </li>
+        `
       )
       .join('');
-    list.hidden = false;
+    openList();
   }
 
   function highlightActive(total: number): void {
@@ -514,8 +559,7 @@ function wireAutocomplete(
   }
 
   function chooseQuick(q: QuickActionItem): void {
-    list.hidden = true;
-    activeIdx = -1;
+    closeList();
     if (q.kind === 'place' && q.place) {
       input.value = q.place.name;
       onSelect(q.place);
@@ -542,8 +586,13 @@ function wireAutocomplete(
   }
 
   input.addEventListener('focus', () => {
-    if (input.value.trim().length < 2) {
+    const q = input.value.trim();
+    if (q.length < 2) {
       renderQuickSuggestions();
+    } else if (items.length > 0) {
+      mode = 'search';
+      list.innerHTML = items.map((p, i) => renderSuggestionItem(p, i, q)).join('');
+      openList();
     }
   });
 
@@ -551,31 +600,36 @@ function wireAutocomplete(
     window.clearTimeout(timer);
     const q = input.value.trim();
     if (q.length < 2) {
+      activeAbort?.abort();
       renderQuickSuggestions();
       return;
     }
+    activeAbort?.abort();
+    const controller = new AbortController();
+    activeAbort = controller;
+    const id = ++reqId;
     timer = window.setTimeout(async () => {
-      const id = ++reqId;
       try {
-        items = await geocodeUsPlaces(q, getContext().center);
-        if (id !== reqId) return;
+        items = await geocodeUsPlaces(q, getContext().center, controller.signal);
+        if (id !== reqId || controller.signal.aborted) return;
         mode = 'search';
         activeIdx = -1;
         if (items.length === 0) {
           list.innerHTML = '<li class="search__empty">No US addresses or places found</li>';
         } else {
-          list.innerHTML = items.map((p, i) => renderSuggestionItem(p, i)).join('');
+          list.innerHTML = items.map((p, i) => renderSuggestionItem(p, i, q)).join('');
         }
-        list.hidden = false;
-      } catch {
-        list.hidden = true;
+        openList();
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        closeList();
       }
-    }, 240);
+    }, 120);
   });
 
   input.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') {
-      list.hidden = true;
+      closeList();
       return;
     }
     if (list.hidden) return;
@@ -598,12 +652,17 @@ function wireAutocomplete(
       } else {
         const picked = items[activeIdx];
         if (picked) {
+          saveRecentPlace(picked);
           input.value = picked.name;
-          list.hidden = true;
+          closeList();
           onSelect(picked);
         }
       }
     }
+  });
+
+  list.addEventListener('mousedown', (ev) => {
+    ev.preventDefault();
   });
 
   list.addEventListener('click', (ev) => {
@@ -617,15 +676,22 @@ function wireAutocomplete(
     if (li.dataset.index !== undefined) {
       const picked = items[Number(li.dataset.index)];
       if (!picked) return;
+      saveRecentPlace(picked);
       input.value = picked.name;
-      list.hidden = true;
+      closeList();
       onSelect(picked);
     }
   });
 
   document.addEventListener('pointerdown', (ev) => {
-    if (!(ev.target as HTMLElement).closest('.commute-field')) {
-      list.hidden = true;
+    if (!fieldBox.contains(ev.target as Node)) {
+      closeList();
+    }
+  });
+
+  document.addEventListener('focusin', (ev) => {
+    if (!fieldBox.contains(ev.target as Node)) {
+      closeList();
     }
   });
 }

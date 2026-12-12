@@ -162,7 +162,7 @@ const commute = setupCommutePanel(
       picked: state.picked
         ? { name: state.picked.name, lat: state.picked.latlng.lat, lon: state.picked.latlng.lng }
         : null,
-      center: { lat: c.lat, lon: c.lng },
+      center: { lat: c.lat, lon: c.lng, zoom: map.getZoom() },
     };
   },
   (msg) => showToast(msg, { kind: 'error', durationMs: 5000 }),
@@ -547,15 +547,16 @@ function formatLatLon(latlng: L.LatLng): string {
 setupSearch(
   (place: Place) => {
     const latlng = L.latLng(place.lat, place.lon);
-    const zoom = place.sublabel ? 14 : 11.5;
+    const zoom = place.kind === 'address' || place.kind === 'place' ? 14.5 : place.sublabel ? 12 : 11.5;
     map.flyTo(latlng, zoom, { duration: 1.5 });
     map.once('moveend', () => pickPoint(place.name, latlng));
   },
   (message) => showToast(message, { kind: 'error', durationMs: 4000 }),
   () => {
     const c = map.getCenter();
-    return { lat: c.lat, lon: c.lng };
-  }
+    return { lat: c.lat, lon: c.lng, zoom: map.getZoom() };
+  },
+  () => state.home
 );
 
 // ---------- Quick Jump (Home Town, Active Storm & Case-Study Towns) ----------
