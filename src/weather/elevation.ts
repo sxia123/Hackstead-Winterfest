@@ -9,6 +9,7 @@
 import { normalizeUsLon } from '../geo/usLand';
 import type { Road } from '../roads';
 import { FORECAST_REGIONS } from './forecast';
+import { isOpenMeteoRateLimited, markOpenMeteoRateLimited } from './metNo';
 
 const ELEVATION_API = 'https://api.open-meteo.com/v1/elevation';
 const BATCH_SIZE = 100;
@@ -123,7 +124,7 @@ export async function fetchRoadElevations(
   }
 
   const toFetch = Array.from(missing.entries());
-  if (toFetch.length > 0) {
+  if (toFetch.length > 0 && !isOpenMeteoRateLimited()) {
     const batches: (typeof toFetch)[] = [];
     for (let i = 0; i < toFetch.length; i += BATCH_SIZE) {
       batches.push(toFetch.slice(i, i + BATCH_SIZE));
@@ -143,6 +144,11 @@ export async function fetchRoadElevations(
             const res = await fetch(`${ELEVATION_API}?latitude=${lats}&longitude=${lons}`, {
               signal: AbortSignal.timeout(TIMEOUT_MS),
             });
+            if (res.status === 429) {
+              markOpenMeteoRateLimited();
+              stopFetching = true;
+              return;
+            }
             if (!res.ok) {
               stopFetching = true;
               return;

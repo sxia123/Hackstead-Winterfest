@@ -1,14 +1,21 @@
-// High-resolution local town/county forecast fetched on demand from Open-Meteo.
+// High-resolution local town/county forecast fetched on demand from Open-Meteo,
+// with automatic MET Norway fallback if Open-Meteo is rate-limited or unreachable.
 //
 // Why this matters:
-//   The US overview map uses a coarse 1.5° x 2.0° (~100 mi) grid so a single
-//   page load stays inside Open-Meteo free limits. When inspecting a town,
-//   county, or commute route, we fetch a local 3x3 mini-grid (~2-8 km spacing)
-//   including solar shortwave radiation, 0 cm soil temperature (cold soak /
-//   ground warmth), and exact Open-Meteo model elevation per point.
+//   The US overview map uses a coarse grid so a single page load stays inside
+//   Open-Meteo free limits. When inspecting a town, county, or commute route, we
+//   fetch a local 3x3 mini-grid (~2-8 km spacing) including solar shortwave
+//   radiation, 0 cm soil temperature (cold soak / ground warmth), and terrain elevation.
 
 import type { BoundingBox } from '../roads';
 import type { PointReport, PointSeries } from './forecast';
+import {
+  buildAlignedUtcHours,
+  fetchMetNoPoint,
+  isOpenMeteoRateLimited,
+  markOpenMeteoRateLimited,
+} from './metNo';
+import type { MetNoSeries } from './metNo';
 import { iceRiskScore } from './risk';
 
 const FORECAST_HOURS = 48;
@@ -105,25 +112,120 @@ export async function fetchLocalForecast(box: BoundingBox): Promise<LocalForecas
     timezone: 'GMT',
   });
 
-  try {
-    const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, {
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!res.ok) return null;
-    const raw: RawLocalPoint | RawLocalPoint[] = await res.json();
-    const points = Array.isArray(raw) ? raw : [raw];
-    if (points.length !== rows * cols || !points[0]?.hourly?.time?.length) return null;
-
-    const built = buildLocalForecast(points, south, north, west, east, rows, cols);
-    if (memCache.size >= MAX_CACHE_ENTRIES) {
-      const oldestKey = memCache.keys().next().value;
-      if (oldestKey) memCache.delete(oldestKey);
+  let points: RawLocalPoint[] | null = null;
+  if (!isOpenMeteoRateLimited()) {
+    try {
+      const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, {
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (res.status === 429) {
+        markOpenMeteoRateLimited();
+      } else if (res.ok) {
+        const raw: RawLocalPoint | RawLocalPoint[] = await res.json();
+        const list = Array.isArray(raw) ? raw : [raw];
+        if (list.length === rows * cols && list[0]?.hourly?.time?.length) {
+          points = list;
+        }
+      }
+    } catch {
+      // Fall through cleanly to MET Norway backup below.
     }
-    memCache.set(key, built);
-    return built;
-  } catch {
-    return null;
   }
+
+  if (!points) {
+    points = await fetchMetNoLocalGrid(south, north, west, east, rows, cols);
+  }
+  if (!points) return null;
+
+  const built = buildLocalForecast(points, south, north, west, east, rows, cols);
+  if (memCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = memCache.keys().next().value;
+    if (oldestKey) memCache.delete(oldestKey);
+  }
+  memCache.set(key, built);
+  return built;
+}
+
+/** Fallback local 3x3 grid via MET Norway using 4 corners + center (5 requests). */
+async function fetchMetNoLocalGrid(
+  south: number,
+  north: number,
+  west: number,
+  east: number,
+  rows: number,
+  cols: number
+): Promise<RawLocalPoint[] | null> {
+  const { utcMs, isoStrings } = buildAlignedUtcHours(FORECAST_HOURS);
+  const midLat = (south + north) / 2;
+  const midLon = (west + east) / 2;
+  const sampleCoords: [number, number][] = [
+    [south, west], // cell 0 (SW)
+    [south, east], // cell 2 (SE)
+    [midLat, midLon], // cell 4 (Center)
+    [north, west], // cell 6 (NW)
+    [north, east], // cell 8 (NE)
+  ];
+
+  const fetched = await Promise.all(
+    sampleCoords.map(([la, lo]) => fetchMetNoPoint(la, lo, utcMs).catch(() => null))
+  );
+  const center = fetched[2];
+  if (!center) return null;
+
+  const sw = fetched[0] ?? center;
+  const se = fetched[1] ?? center;
+  const nw = fetched[3] ?? center;
+  const ne = fetched[4] ?? center;
+
+  const avgSeries = (a: MetNoSeries, b: MetNoSeries): MetNoSeries => {
+    const avgArr = (x: number[], y: number[]) => x.map((v, i) => (v + y[i]) / 2);
+    return {
+      elevationM:
+        Number.isFinite(a.elevationM) && Number.isFinite(b.elevationM)
+          ? (a.elevationM + b.elevationM) / 2
+          : center.elevationM,
+      tempF: avgArr(a.tempF, b.tempF),
+      dewPointF: avgArr(a.dewPointF, b.dewPointF),
+      precipIn: avgArr(a.precipIn, b.precipIn),
+      snowfallIn: avgArr(a.snowfallIn, b.snowfallIn),
+      windMph: avgArr(a.windMph, b.windMph),
+      shortwaveWm2: avgArr(a.shortwaveWm2, b.shortwaveWm2),
+      code: a.code.map((c, i) => (FREEZING_CODES.has(c) ? c : b.code[i])),
+    };
+  };
+
+  // Fill 3x3 row-major cells (0..8).
+  const gridSeries: MetNoSeries[] = [
+    sw,
+    avgSeries(sw, se),
+    se,
+    avgSeries(sw, nw),
+    center,
+    avgSeries(se, ne),
+    nw,
+    avgSeries(nw, ne),
+    ne,
+  ];
+
+  if (rows * cols !== 9) return null;
+  const zeros = new Array<number>(isoStrings.length).fill(0);
+  const nulls = new Array<number | null>(isoStrings.length).fill(null);
+
+  return gridSeries.map((s) => ({
+    elevation: Number.isFinite(s.elevationM) ? s.elevationM : undefined,
+    hourly: {
+      time: isoStrings,
+      temperature_2m: s.tempF,
+      dew_point_2m: s.dewPointF,
+      precipitation: s.precipIn,
+      snowfall: s.snowfallIn,
+      snow_depth: zeros,
+      weather_code: s.code,
+      wind_speed_10m: s.windMph,
+      shortwave_radiation: s.shortwaveWm2,
+      soil_temperature_0cm: nulls,
+    },
+  }));
 }
 
 /** Fetch a high-resolution local forecast centered on a single spot (~5 km box). */

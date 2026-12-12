@@ -1,8 +1,16 @@
 // Hourly forecast for all 50 US states (+ DC) on 3 coarse regional grids
-// (CONUS, Alaska, Hawaii) from Open-Meteo (~410 total land points in 2 requests).
-// Cached in localStorage for an hour and reused if offline.
+// (CONUS, Alaska, Hawaii) from Open-Meteo (~215 land points in 1 request),
+// with automatic fallback to MET Norway Locationforecast if Open-Meteo is
+// rate-limited or unreachable. Cached in localStorage for an hour.
 
 import { isOnLand, normalizeUsLon } from '../geo/usLand';
+import {
+  buildAlignedUtcHours,
+  fetchMetNoPoint,
+  isOpenMeteoRateLimited,
+  markOpenMeteoRateLimited,
+} from './metNo';
+import type { MetNoSeries } from './metNo';
 import { iceRiskScore } from './risk';
 
 export type RegionId = 'conus' | 'alaska' | 'hawaii';
@@ -42,15 +50,15 @@ function makeRegion(
 }
 
 export const FORECAST_REGIONS: GridRegion[] = [
-  makeRegion('conus', 24, 49.5, -125, -67, 1.5, 2),
-  makeRegion('alaska', 51, 72, -180, -129, 2.0, 4.0),
-  makeRegion('hawaii', 18.4, 22.6, -160.8, -154.2, 0.5, 0.6),
+  makeRegion('conus', 24, 50, -125, -65, 2.0, 2.5),
+  makeRegion('alaska', 51, 71, -180, -130, 2.5, 5.0),
+  makeRegion('hawaii', 18.4, 22.6, -160.8, -154.2, 0.7, 0.825),
 ];
 
 const FORECAST_HOURS = 48;
-const CACHE_KEY = 'forecast-grid-v5';
+const CACHE_KEY = 'forecast-grid-v6';
 const CACHE_MAX_AGE_MS = 60 * 60 * 1000;
-const POINTS_PER_REQUEST = 220;
+const POINTS_PER_REQUEST = 300;
 
 const FREEZING_CODES = new Set([56, 57, 66, 67]);
 
@@ -148,13 +156,24 @@ export async function loadForecast(): Promise<LoadResult> {
     return { forecast: buildForecast(cached), stale: false };
   }
   try {
-    const fresh = await fetchFromOpenMeteo();
+    const fresh = await fetchFreshForecast();
     writeCache(fresh);
     return { forecast: buildForecast(fresh), stale: false };
   } catch (err) {
     if (cached) return { forecast: buildForecast(cached), stale: true };
     throw err;
   }
+}
+
+async function fetchFreshForecast(): Promise<CachedForecast> {
+  if (!isOpenMeteoRateLimited()) {
+    try {
+      return await fetchFromOpenMeteo();
+    } catch (err) {
+      console.warn('Open-Meteo unavailable, switching to MET Norway fallback:', err);
+    }
+  }
+  return fetchFromMetNoFallback();
 }
 
 async function fetchFromOpenMeteo(): Promise<CachedForecast> {
@@ -229,12 +248,175 @@ async function requestChunk(chunk: RegionCellQuery[]): Promise<OpenMeteoPoint[]>
     wind_speed_unit: 'mph',
     precipitation_unit: 'inch',
     timezone: 'GMT',
-    forecast_days: '3',
+    forecast_hours: '52',
   });
   const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
+  if (response.status === 429) {
+    markOpenMeteoRateLimited();
+  }
   if (!response.ok) throw new Error(`Open-Meteo returned ${response.status}`);
   const data: OpenMeteoPoint | OpenMeteoPoint[] = await response.json();
   return Array.isArray(data) ? data : [data];
+}
+
+interface AnchorSample {
+  cellIndex: number;
+  lat: number;
+  lon: number;
+  series: MetNoSeries;
+}
+
+/**
+ * Backup overview forecast using MET Norway when Open-Meteo hits rate limits.
+ * Samples ~55-65 evenly spaced anchor points across CONUS/AK/HI and fills the
+ * remaining land cells by inverse-distance interpolation.
+ */
+async function fetchFromMetNoFallback(): Promise<CachedForecast> {
+  const cells = allLandCells();
+  const { utcMs, isoStrings } = buildAlignedUtcHours(FORECAST_HOURS + 2);
+  const hourCount = utcMs.length;
+
+  const anchorsToFetch = cells.filter((meta) => {
+    const reg = FORECAST_REGIONS[meta.regionIndex];
+    const row = Math.floor(meta.cellIndex / reg.cols);
+    const col = meta.cellIndex % reg.cols;
+    if (reg.id === 'hawaii') return row % 3 === 0 && col % 3 === 0;
+    return row % 2 === 0 && col % 2 === 0;
+  });
+
+  const anchorsByRegion: AnchorSample[][] = FORECAST_REGIONS.map(() => []);
+  const anchorByRegionCell = new Map<string, MetNoSeries>();
+
+  const queue = [...anchorsToFetch];
+  const workerCount = Math.min(10, queue.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (queue.length > 0) {
+        const meta = queue.shift();
+        if (!meta) return;
+        try {
+          const series = await fetchMetNoPoint(meta.lat, meta.lon, utcMs);
+          if (!series) continue;
+          anchorsByRegion[meta.regionIndex].push({
+            cellIndex: meta.cellIndex,
+            lat: meta.lat,
+            lon: meta.lon,
+            series,
+          });
+          anchorByRegionCell.set(`${meta.regionIndex}:${meta.cellIndex}`, series);
+        } catch {
+          // Skip individual point failures cleanly; neighbors interpolate the gap.
+        }
+      }
+    })
+  );
+
+  if (anchorsByRegion[0].length === 0) {
+    throw new Error('Both Open-Meteo and MET Norway fallback failed');
+  }
+
+  const regionBuckets: CachedRegionPoints[] = FORECAST_REGIONS.map((reg) => ({
+    id: reg.id,
+    cells: [],
+    temp: [],
+    dewPoint: [],
+    precip: [],
+    snowfall: [],
+    snowDepthFt: [],
+    code: [],
+    windSpeed: [],
+  }));
+
+  const zeros = () => new Array<number>(hourCount).fill(0);
+
+  for (const meta of cells) {
+    const bucket = regionBuckets[meta.regionIndex];
+    const exact = anchorByRegionCell.get(`${meta.regionIndex}:${meta.cellIndex}`);
+    if (exact) {
+      bucket.cells.push(meta.cellIndex);
+      bucket.temp.push(exact.tempF);
+      bucket.dewPoint.push(exact.dewPointF);
+      bucket.precip.push(exact.precipIn);
+      bucket.snowfall.push(exact.snowfallIn);
+      bucket.snowDepthFt.push(zeros());
+      bucket.code.push(exact.code);
+      bucket.windSpeed.push(exact.windMph);
+      continue;
+    }
+
+    const pool = anchorsByRegion[meta.regionIndex];
+    const interp = interpolateAnchors(meta.lat, meta.lon, pool, hourCount);
+    if (!interp) continue;
+    bucket.cells.push(meta.cellIndex);
+    bucket.temp.push(interp.tempF);
+    bucket.dewPoint.push(interp.dewPointF);
+    bucket.precip.push(interp.precipIn);
+    bucket.snowfall.push(interp.snowfallIn);
+    bucket.snowDepthFt.push(zeros());
+    bucket.code.push(interp.code);
+    bucket.windSpeed.push(interp.windMph);
+  }
+
+  return {
+    fetchedAt: Date.now(),
+    times: isoStrings,
+    regions: regionBuckets,
+  };
+}
+
+function interpolateAnchors(
+  lat: number,
+  lon: number,
+  anchors: AnchorSample[],
+  hours: number
+): Omit<MetNoSeries, 'elevationM' | 'shortwaveWm2'> | null {
+  if (anchors.length === 0) return null;
+  const nearest = anchors
+    .map((a) => ({
+      a,
+      d2: (a.lat - lat) ** 2 + ((a.lon - lon) * Math.cos((lat * Math.PI) / 180)) ** 2,
+    }))
+    .sort((x, y) => x.d2 - y.d2)
+    .slice(0, 4);
+
+  const weights = nearest.map((n) => 1 / Math.max(0.01, n.d2));
+  const tempF = new Array<number>(hours);
+  const dewPointF = new Array<number>(hours);
+  const precipIn = new Array<number>(hours);
+  const snowfallIn = new Array<number>(hours);
+  const windMph = new Array<number>(hours);
+  const code = new Array<number>(hours);
+
+  const blendField = (pick: (s: MetNoSeries, h: number) => number, h: number): number => {
+    let sum = 0;
+    let wSum = 0;
+    for (let i = 0; i < nearest.length; i++) {
+      const v = pick(nearest[i].a.series, h);
+      if (!Number.isFinite(v)) continue;
+      sum += v * weights[i];
+      wSum += weights[i];
+    }
+    return wSum > 0 ? sum / wSum : NaN;
+  };
+
+  for (let h = 0; h < hours; h++) {
+    tempF[h] = blendField((s, idx) => s.tempF[idx], h);
+    dewPointF[h] = blendField((s, idx) => s.dewPointF[idx], h);
+    precipIn[h] = blendField((s, idx) => s.precipIn[idx], h) || 0;
+    snowfallIn[h] = blendField((s, idx) => s.snowfallIn[idx], h) || 0;
+    windMph[h] = blendField((s, idx) => s.windMph[idx], h) || 0;
+
+    let freezeWeight = 0;
+    let totalWeight = 0;
+    for (let i = 0; i < nearest.length; i++) {
+      const c = nearest[i].a.series.code[h];
+      if (FREEZING_CODES.has(c)) freezeWeight += weights[i];
+      totalWeight += weights[i];
+    }
+    code[h] = totalWeight > 0 && freezeWeight / totalWeight >= 0.35 ? 66 : nearest[0].a.series.code[h];
+  }
+
+  return { tempF, dewPointF, precipIn, snowfallIn, windMph, code };
 }
 
 function buildForecast(raw: CachedForecast): Forecast {
@@ -328,6 +510,7 @@ function writeCache(data: CachedForecast): void {
     localStorage.removeItem('forecast-grid-v2');
     localStorage.removeItem('forecast-grid-v3');
     localStorage.removeItem('forecast-grid-v4');
+    localStorage.removeItem('forecast-grid-v5');
     localStorage.setItem(CACHE_KEY, JSON.stringify(data));
   } catch {
     // Storage full or blocked: skip caching.
