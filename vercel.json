@@ -1,4 +1,9 @@
 {
+  "git": {
+    "deploymentEnabled": {
+      "sourishdev": false
+    }
+  },
   "rewrites": [
     {
       "source": "/api/census-geocode",
