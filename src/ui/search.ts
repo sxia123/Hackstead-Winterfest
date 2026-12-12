@@ -678,6 +678,8 @@ function titleCase(text: string): string {
     .join(' ');
 }
 
+const nearestTownCache = new Map<string, string>();
+
 /** Resolve a coordinate pair to a readable US street or town name. */
 export async function reverseGeocodePlace(lat: number, lon: number): Promise<string | null> {
   try {
@@ -693,6 +695,66 @@ export async function reverseGeocodePlace(lat: number, lon: number): Promise<str
   } catch {
     return null;
   }
+}
+
+/**
+ * Find the closest US city/town label (e.g. "Near Morris, OK") for any point on land.
+ * Uses Photon's city/locality layer first and falls back to NOAA/NWS relativeLocation.
+ */
+export async function reverseNearestTown(lat: number, lon: number): Promise<string | null> {
+  const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+  const cached = nearestTownCache.get(key);
+  if (cached) return cached;
+
+  return dedupeInflight(`town:${key}`, async () => {
+    let label: string | null = null;
+
+    try {
+      const url = `${PHOTON_REVERSE}?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&layer=city&layer=locality&radius=40`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+      if (res.ok) {
+        const json: PhotonResponse = await res.json();
+        const feat = json.features?.find(
+          (f) => !f.properties?.countrycode || f.properties.countrycode === 'US'
+        );
+        const p = feat?.properties;
+        const town = p?.name?.trim() || p?.city || p?.town || p?.village || p?.locality;
+        if (town) {
+          const st = p?.state ? (US_STATE_ABBR[p.state] ?? p.state) : '';
+          label = st ? `Near ${town}, ${st}` : `Near ${town}`;
+        }
+      }
+    } catch {
+      // Fall through to NWS relativeLocation below.
+    }
+
+    if (!label) {
+      try {
+        const res = await fetch(
+          `https://api.weather.gov/points/${lat.toFixed(4)},${lon.toFixed(4)}`,
+          { signal: AbortSignal.timeout(4000) }
+        );
+        if (res.ok) {
+          const json: {
+            properties?: {
+              relativeLocation?: { properties?: { city?: string; state?: string } };
+            };
+          } = await res.json();
+          const rel = json.properties?.relativeLocation?.properties;
+          const city = rel?.city?.trim();
+          const st = rel?.state?.trim();
+          if (city) {
+            label = st ? `Near ${city}, ${US_STATE_ABBR[st] ?? st}` : `Near ${city}`;
+          }
+        }
+      } catch {
+        // Ignore network failure and return null.
+      }
+    }
+
+    if (label) nearestTownCache.set(key, label);
+    return label;
+  });
 }
 
 async function queryPhoton(

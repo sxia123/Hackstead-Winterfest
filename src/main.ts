@@ -64,7 +64,7 @@ import {
   showSaltCalculator,
   showSaltCalculatorLoading,
 } from './ui/saltCalculator';
-import { setupSearch } from './ui/search';
+import { reverseNearestTown, setupSearch } from './ui/search';
 import type { Place } from './ui/search';
 import { setupThemeToggle } from './ui/theme';
 import { Timeline } from './ui/timeline';
@@ -378,16 +378,19 @@ function activePointSeries(fc: Forecast, lat: number, lon: number): PointSeries 
   return pointSeries(fc, lat, lon);
 }
 
+let spotNameReq = 0;
+
 map.on('click', (event: L.LeafletMouseEvent) => {
-  pickPoint(formatLatLon(event.latlng), event.latlng);
+  pickPoint('Finding nearest town…', event.latlng, true);
 });
 
-function pickPoint(name: string, latlng: L.LatLng): void {
+function pickPoint(name: string, latlng: L.LatLng, resolveTown = false): void {
   if (!isOnLand(latlng.lat, latlng.lng)) {
     showToast('This planner covers land across all 50 US states.', { durationMs: 3500 });
     return;
   }
   commute.close();
+  spotNameReq++;
   state.picked = { name, latlng };
   pickMarker.setLatLng(latlng).addTo(map);
 
@@ -406,7 +409,27 @@ function pickPoint(name: string, latlng: L.LatLng): void {
     void checkAlerts(latlng);
   }
 
+  if (resolveTown) void resolveSpotTownName(latlng);
   void upgradeSpotLocalForecast(latlng.lat, latlng.lng);
+}
+
+async function resolveSpotTownName(latlng: L.LatLng): Promise<void> {
+  const reqId = spotNameReq;
+  const resolved = (await reverseNearestTown(latlng.lat, latlng.lng)) ?? formatLatLon(latlng);
+  if (reqId !== spotNameReq || !state.picked || !state.picked.latlng.equals(latlng)) return;
+  state.picked.name = resolved;
+  if (isGuideOpen() && state.forecast) {
+    showGuide(
+      resolved,
+      latlng.lat,
+      latlng.lng,
+      activePointSeries(state.forecast, latlng.lat, latlng.lng),
+      state.localForecast?.fetchedAt ?? state.forecast.fetchedAt,
+      state.units
+    );
+  } else {
+    refreshInfoCard();
+  }
 }
 
 async function upgradeSpotLocalForecast(lat: number, lon: number): Promise<void> {
@@ -534,10 +557,12 @@ function openGuide(): void {
   if (!place && state.home) {
     place = { name: state.home.name, latlng: L.latLng(state.home.lat, state.home.lon) };
   }
+  let unresolvedCenter: L.LatLng | null = null;
   if (!place) {
     const center = map.getCenter();
     if (map.getZoom() >= CENTER_GUESS_ZOOM && isOnLand(center.lat, center.lng)) {
-      place = { name: formatLatLon(center), latlng: center };
+      place = { name: 'Finding nearest town…', latlng: center };
+      unresolvedCenter = center;
     }
   }
   if (!place) {
@@ -561,6 +586,19 @@ function openGuide(): void {
     state.localForecast?.fetchedAt ?? fc.fetchedAt,
     state.units
   );
+  if (unresolvedCenter) {
+    void reverseNearestTown(lat, lng).then((resolved) => {
+      if (!isGuideOpen()) return;
+      showGuide(
+        resolved ?? formatLatLon(unresolvedCenter),
+        lat,
+        lng,
+        activePointSeries(fc, lat, lng),
+        state.localForecast?.fetchedAt ?? fc.fetchedAt,
+        state.units
+      );
+    });
+  }
 }
 
 function formatLatLon(latlng: L.LatLng): string {
