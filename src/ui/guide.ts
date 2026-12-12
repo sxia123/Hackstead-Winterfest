@@ -9,6 +9,9 @@
 //      remembered on this device.
 //   7. emergency numbers
 // Full-screen sheet on phones, a large centered window on computers.
+// Motion: cards rise in on open, numbers roll up, the headline reveals word
+// by word, several alerts stack like a deck, and ticking a box draws a check
+// (finishing a whole list sets off confetti).
 
 import { TIER_INFO, fetchAlerts, nwsPageUrl } from '../guidance/alerts';
 import type { Alert } from '../guidance/alerts';
@@ -23,6 +26,17 @@ import type { RiskLevel } from '../weather/risk';
 import { formatHour, getElement } from './dom';
 import { fillIcons, icon } from './icons';
 import type { IconName } from './icons';
+import {
+  addSlidingThumb,
+  avatarGroup,
+  confettiFrom,
+  countTo,
+  initials,
+  revealText,
+  stackCards,
+  swapText,
+  tiltAll,
+} from './motion';
 import { formatInches, formatTemp, formatWind, tempFToC } from './units';
 import type { UnitSystem } from './units';
 
@@ -56,6 +70,8 @@ const COLOR = {
   freezing: '#22b8cf',
 };
 
+let openingTimer = 0;
+
 const state = {
   situation: null as Situation | null,
   phase: 'prepare' as Phase,
@@ -74,6 +90,9 @@ export function setupGuide(onClose: () => void, onAlerts: (alerts: Alert[] | nul
   state.onAlerts = onAlerts;
   closeBtn.append(icon('close', 22));
   fillIcons(panel);
+  tiltAll(panel, '.g-call', 5);
+  addSlidingThumb(phasesEl);
+  addSlidingThumb(audiencesEl);
   renderHelp();
   closeBtn.addEventListener('click', onClose);
   panel.addEventListener('keydown', (event) => {
@@ -109,10 +128,10 @@ export function showGuide(
   // Start on the tab that matches what's happening now.
   state.phase = situation.stage === 'quiet' ? 'prepare' : situation.stage;
 
-  placeEl.textContent = name;
+  swapText(placeEl, name);
   severityEl.className = `sev-badge sev-badge--${situation.severity}`;
-  severityEl.textContent = SEVERITY_LABEL[situation.severity];
-  headlineEl.textContent = situation.headline;
+  swapText(severityEl, SEVERITY_LABEL[situation.severity]);
+  revealText(headlineEl, situation.headline, !wasOpen);
   renderTiles(series, situation, units);
   renderDays(series, units);
   renderTabs();
@@ -123,6 +142,10 @@ export function showGuide(
   panel.hidden = false;
   document.body.classList.add('guide-open');
   if (!wasOpen) {
+    // Cards rise in one after another while the guide opens.
+    window.clearTimeout(openingTimer);
+    panel.classList.add('is-opening');
+    openingTimer = window.setTimeout(() => panel.classList.remove('is-opening'), 1200);
     scrollEl.scrollTop = 0;
     closeBtn.focus({ preventScroll: true });
   }
@@ -210,12 +233,14 @@ function renderTiles(s: PointSeries, situation: Situation, units: UnitSystem): v
   const mid = Math.floor(s.times.length / 2);
   const last = s.times.length - 1;
   tilesEl.replaceChildren(
-    ...tiles.map((tile) => {
+    ...tiles.map((tile, i) => {
       const card = el('div', 'g-card g-tile');
+      card.style.setProperty('--i', String(i + 2));
       const top = el('div', 'g-tile__top');
       const label = el('span', 'g-tile__label');
       label.append(icon(tile.icon), tile.label);
-      const value = el('span', 'g-tile__value', tile.value);
+      const value = el('span', 'g-tile__value');
+      countTo(value, tile.value); // rolls up from zero
       if (tile.valueColor) value.style.color = tile.valueColor;
       top.append(label, value);
 
@@ -229,6 +254,7 @@ function renderTiles(s: PointSeries, situation: Situation, units: UnitSystem): v
       return card;
     })
   );
+  tiltAll(tilesEl, '.g-tile', 6);
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -466,13 +492,22 @@ function renderTips(): void {
         if (box.checked) state.checked.add(tip.id);
         else state.checked.delete(tip.id);
         saveChecked(state.checked);
+        if (box.checked && tips.every((t) => state.checked.has(t.id))) {
+          // Every box on this list is ticked: a small celebration.
+          confettiFrom(box, 36);
+          swapText(tipsNoteEl, 'All done for this list. Nice work.');
+        }
       });
-      const text = el('span', '', tip.text);
+      // The round box plus a check mark that draws itself when ticked.
+      const check = el('span', 'check');
+      check.append(box, checkPath());
+      const text = el('span');
+      text.append(el('span', 'strike', tip.text));
       if (tip.source) {
         usedSources.add(tip.source);
-        text.append(sourceLink(tip.source));
+        text.append(' ', sourceLink(tip.source));
       }
-      label.append(box, text);
+      label.append(check, text);
       li.append(label);
       return li;
     })
@@ -480,11 +515,28 @@ function renderTips(): void {
 
   sourcesEl.replaceChildren();
   if (usedSources.size === 0) return;
-  sourcesEl.append('Sources: ');
-  [...usedSources].forEach((id, i) => {
-    if (i > 0) sourcesEl.append(' · ');
-    sourcesEl.append(link(SOURCES[id].name, SOURCES[id].url));
-  });
+  // One round badge per cited page (initials of who published it). The
+  // badges spread apart on hover and show the full source name.
+  const items = [...usedSources].map((id) => ({
+    label: SOURCES[id].name,
+    short: initials(SOURCES[id].name),
+    href: SOURCES[id].url,
+  }));
+  sourcesEl.classList.add('m-avatars-row');
+  sourcesEl.append(el('span', '', 'Sources'), avatarGroup(items));
+}
+
+const SVG_NS_CHECK = 'http://www.w3.org/2000/svg';
+
+function checkPath(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS_CHECK, 'svg');
+  svg.setAttribute('viewBox', '0 0 22 22');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG_NS_CHECK, 'path');
+  path.setAttribute('d', 'M6.5 11.4l3 3 6-6.4');
+  path.setAttribute('pathLength', '1');
+  svg.append(path);
+  return svg;
 }
 
 function loadChecked(): Set<string> {
@@ -507,7 +559,8 @@ function saveChecked(checked: Set<string>): void {
 
 async function loadAlerts(lat: number, lon: number): Promise<void> {
   const request = ++state.alertsRequest;
-  alertsEl.replaceChildren(el('div', 'g-card g-alert g-muted', 'Checking official alerts…'));
+  alertsEl.classList.remove('m-stack', 'is-open');
+  alertsEl.replaceChildren(alertSkeleton());
   let alerts: Alert[];
   try {
     alerts = await fetchAlerts(lat, lon);
@@ -549,7 +602,24 @@ async function loadAlerts(lat: number, lon: number): Promise<void> {
     nwsPageUrl(lat, lon)
   );
   more.className = 'g-link';
+  more.append(' ', el('span', 'm-arrow', '→'));
   alertsEl.append(more);
+  // Two or more alerts: stack them like a deck that fans out on hover or tap.
+  stackCards(alertsEl);
+}
+
+/** Placeholder card while the National Weather Service answers. */
+function alertSkeleton(): HTMLDivElement {
+  const card = el('div', 'g-card g-alert');
+  card.setAttribute('aria-label', 'Checking official alerts');
+  card.setAttribute('role', 'status');
+  const line = (width: string, cls = 'skel skel-line'): HTMLSpanElement => {
+    const s = el('span', cls);
+    s.style.width = width;
+    return s;
+  };
+  card.append(line('28%'), line('62%', 'skel skel-line skel-line--lg'), line('90%'), line('74%'));
+  return card;
 }
 
 // ---------- Small helpers ----------

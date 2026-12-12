@@ -142,7 +142,7 @@
             </button>
             <button id="demo-storm-btn" class="demo-menu__storm" type="button" role="menuitem">
               <span class="demo-menu__title">Active winter storm</span>
-              <span id="demo-storm-sub" class="demo-menu__sub">Scanning 48-hour US forecast…</span>
+              <span id="demo-storm-sub" class="demo-menu__sub shimmer-text">Scanning 48-hour US forecast…</span>
             </button>
             <div class="demo-menu__divider">Case-study towns</div>
             <div id="demo-presets" class="demo-menu__list"></div>
@@ -304,7 +304,7 @@
           <strong id="info-alert-event"></strong>
           <span id="info-alert-action"></span>
         </span>
-        <span class="alert-strip__go">Guide ›</span>
+        <span class="alert-strip__go">Guide <span class="m-arrow">›</span></span>
       </button>
 
       <div class="info-card__risk">
@@ -464,7 +464,7 @@
           <div class="salt-calc__hint-row">
             <p id="salt-method-hint" class="salt-calc__hint"></p>
             <button id="salt-full-town-btn" class="salt-calc__full-btn" type="button" hidden>
-              Use town borders →
+              Use town borders <span class="m-arrow">→</span>
             </button>
           </div>
 
@@ -476,7 +476,7 @@
               <span>Export Dispatch CSV</span>
             </button>
             <details class="salt-calc__procedure">
-              <summary>State DOT rules &amp; sources</summary>
+              <summary><span class="m-plus" aria-hidden="true"></span>State DOT rules &amp; sources</summary>
               <dl class="salt-calc__proc-list">
                 <div><dt>Brine / pre-treat</dt><dd id="proc-brine"></dd></div>
                 <div><dt>Cold cutoff</dt><dd id="proc-cold"></dd></div>
@@ -520,7 +520,7 @@
           <div id="guide-tiles" class="g-tiles"></div>
 
           <h3 class="g-section">Day by day</h3>
-          <div class="g-card g-days" id="guide-days"></div>
+          <div class="g-card g-days" id="guide-days" style="--i: 9"></div>
 
           <h3 class="g-section">Official alerts <span class="g-muted">National Weather Service</span></h3>
           <div id="guide-alerts" class="g-alerts" aria-live="polite"></div>
@@ -599,7 +599,7 @@
         </button>
         <div class="timeline__main">
           <div class="timeline__label">
-            <strong id="time-label">Loading…</strong>
+            <strong id="time-label" class="shimmer-text">Loading…</strong>
             <span id="time-sub"></span>
           </div>
           <div class="timeline__track">

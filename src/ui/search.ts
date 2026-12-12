@@ -4,6 +4,7 @@
 import { US_ALL_BOUNDS, isOnLand } from '../geo/usLand';
 import { escapeHtml } from '../map/roadsLayer';
 import { getElement } from './dom';
+import { addClearButton, shake } from './motion';
 
 const US_SEARCH_BBOX = '-179.9,18.5,-66.5,71.5';
 
@@ -113,6 +114,7 @@ const US_STATE_ABBR: Record<string, string> = {
 const input = getElement('search-input', HTMLInputElement);
 const list = getElement('search-results', HTMLUListElement);
 const locateBtn = getElement('locate-btn', HTMLButtonElement);
+const searchBox = input.closest<HTMLElement>('.search') ?? input;
 
 export function setupSearch(
   onPick: (place: Place) => void,
@@ -123,6 +125,8 @@ export function setupSearch(
   let activeIdx = -1;
   let timer = 0;
   let requestId = 0;
+
+  addClearButton(input, 'Clear search');
 
   input.addEventListener('input', () => {
     window.clearTimeout(timer);
@@ -137,6 +141,7 @@ export function setupSearch(
         activeIdx = -1;
         render();
       } catch {
+        shake(searchBox);
         onError('Search is not working right now. Try again in a moment.');
       }
     }, 240);
@@ -153,6 +158,7 @@ export function setupSearch(
           try {
             const found = await geocodeUsPlaces(input.value.trim(), getBias?.() ?? undefined);
             if (found[0]) pick(found[0]);
+            else shake(searchBox);
           } catch {
             // Ignore transient error on quick Enter.
           }
@@ -200,6 +206,7 @@ export function setupSearch(
       },
       () => {
         locateBtn.classList.remove('is-busy');
+        shake(searchBox);
         onError('Could not get your location. Check that location access is allowed.');
       },
       { enableHighAccuracy: false, timeout: 10000 }
@@ -209,6 +216,7 @@ export function setupSearch(
   function render(): void {
     if (results.length === 0) {
       list.innerHTML = '<li class="search__empty">No US addresses or places found</li>';
+      shake(searchBox);
     } else {
       list.innerHTML = results.map((r, i) => renderSuggestionItem(r, i)).join('');
     }
@@ -239,7 +247,7 @@ export function setupSearch(
 export function renderSuggestionItem(place: Place, index: number): string {
   const title = escapeHtml(place.label ?? place.name);
   const sub = place.sublabel ? `<span class="search__sub">${escapeHtml(place.sublabel)}</span>` : '';
-  return `<li role="option" data-index="${index}"><span class="search__main">${title}</span>${sub}</li>`;
+  return `<li role="option" data-index="${index}" style="--i:${index}"><span class="search__main">${title}</span>${sub}</li>`;
 }
 
 /**

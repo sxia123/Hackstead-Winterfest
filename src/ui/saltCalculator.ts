@@ -3,6 +3,8 @@
 //   'crew' mode (State DOT salt charts, truckload tonnage, CSV dispatch).
 // - Includes an All roads | County-salted toggle so county highway departments
 //   can isolate County Routes & collectors from State DOT highways and residential streets.
+// - While roads load it opens with skeleton placeholders, then the numbers
+//   roll in and the road rows rise into place.
 
 import { escapeHtml } from '../map/roadsLayer';
 import type { AreaSaltSummary, AudienceMode, RoadCalculation, RoadScope } from '../map/roadsLayer';
@@ -11,6 +13,7 @@ import { ALL_STATES } from '../weather/saltCharts';
 import type { SaltMethod } from '../weather/saltCharts';
 import { getElement } from './dom';
 import { exportDispatchMatrixCsv } from './exportMatrix';
+import { addSlidingThumb, confettiFrom, countTo, flashSuccess, swapText, tiltAll } from './motion';
 import { renderRoadBadgeHtml } from './roadBadge';
 import { showToast } from './toast';
 import {
@@ -70,6 +73,8 @@ let lastSummary: AreaSaltSummary | null = null;
 let lastAreaLabel = 'Current view';
 let lastUnits: UnitSystem = 'us';
 let lastAudience: AudienceMode = 'driver';
+let loading = false; // showing skeleton placeholders while roads load
+let revealNext = false; // animate the road rows in on the next render
 
 export interface SaltCalculatorCallbacks {
   onMethodChange: (method: SaltMethod) => void;
@@ -117,6 +122,7 @@ export function setupSaltCalculator(callbacks: SaltCalculatorCallbacks): void {
     btn.addEventListener('click', () => {
       activeFilter = btn.dataset.filter as RoadFilter;
       filterButtons.forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
+      revealNext = true;
       if (lastSummary) renderRoadList(lastSummary, lastUnits, lastAudience);
     });
   });
@@ -129,6 +135,8 @@ export function setupSaltCalculator(callbacks: SaltCalculatorCallbacks): void {
   exportBtn.addEventListener('click', () => {
     if (!lastSummary) return;
     exportDispatchMatrixCsv(lastSummary, lastAreaLabel);
+    flashSuccess(exportBtn, 'CSV ready');
+    confettiFrom(exportBtn, 26);
     showToast(`Exported ${lastSummary.roadsCount} roads to dispatch CSV.`, { durationMs: 3000 });
   });
 
@@ -143,6 +151,11 @@ export function setupSaltCalculator(callbacks: SaltCalculatorCallbacks): void {
     callbacks.onClose();
   });
 
+  tiltAll(panel, '.kpi-tile', 7);
+  panel
+    .querySelectorAll<HTMLElement>('.road-scope-switch, .salt-calc__method, .salt-calc__filters')
+    .forEach(addSlidingThumb);
+
   roadListEl.addEventListener('click', (event) => {
     const btn = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-road-id]');
     if (!btn?.dataset.roadId) return;
@@ -155,6 +168,61 @@ export interface AreaScopeInfo {
   areaName?: string | null;
 }
 
+/**
+ * Open the panel right away with placeholder shapes while roads, elevation
+ * and weather load. If the panel already shows an area, keep it and just dim
+ * the list (spinning the reload icon) instead.
+ */
+export function showSaltCalculatorLoading(title: string): void {
+  if (!panel.hidden && lastSummary) {
+    panel.classList.add('is-refreshing');
+    return;
+  }
+  loading = true;
+  lastSummary = null;
+  panel.hidden = false;
+  panel.classList.add('is-loading');
+  panel.classList.remove('is-collapsed');
+  bodyEl.hidden = false;
+  toggleBtn.setAttribute('aria-expanded', 'true');
+  document.body.classList.add('salt-open');
+  agencyEl.textContent = title;
+  agencyEl.title = title;
+  weatherBadgeEl.textContent = 'Loading weather';
+  weatherBadgeEl.dataset.local = 'false';
+  weatherBadgeEl.classList.add('shimmer-text');
+  // Start the numbers from zero once the real values arrive.
+  [kpiTotalEl, kpiTreatEl, kpiRiskEl].forEach((el) => {
+    delete el.dataset.countText;
+    el.textContent = '0';
+  });
+  scopeNoteEl.hidden = true;
+  roadListEl.classList.remove('is-revealing');
+  roadListEl.innerHTML = Array.from(
+    { length: 7 },
+    (_, i) => `
+      <li class="skel-row" style="--i:${i}" aria-hidden="true">
+        <span class="skel skel-dot"></span>
+        <span>
+          <span class="skel skel-line" style="width:${58 + ((i * 17) % 30)}%"></span>
+          <span class="skel skel-line" style="width:${30 + ((i * 11) % 22)}%"></span>
+        </span>
+        <span class="skel skel-pill"></span>
+      </li>`
+  ).join('');
+  revealNext = true;
+}
+
+/** Loading ended without new results (an error): close the placeholders. */
+export function cancelSaltCalculatorLoading(): void {
+  panel.classList.remove('is-refreshing');
+  if (loading) hideSaltCalculator();
+}
+
+export function isSaltCalculatorLoading(): boolean {
+  return loading;
+}
+
 export function showSaltCalculator(
   summary: AreaSaltSummary,
   stateOverride: string | null,
@@ -162,6 +230,10 @@ export function showSaltCalculator(
   units: UnitSystem = 'us',
   audience: AudienceMode = 'driver'
 ): void {
+  if (panel.hidden || loading) revealNext = true;
+  loading = false;
+  panel.classList.remove('is-loading', 'is-refreshing');
+  weatherBadgeEl.classList.remove('shimmer-text');
   lastSummary = summary;
   lastUnits = units;
   lastAudience = audience;
@@ -178,7 +250,7 @@ export function showSaltCalculator(
       : scope.areaName
         ? `${summary.procedure.agency} · ${scope.areaName}`
         : `${summary.procedure.agency} · Viewport`;
-  agencyEl.textContent = titleText;
+  swapText(agencyEl, titleText);
   agencyEl.title = titleText;
 
   weatherBadgeEl.textContent = summary.weatherSource === 'local' ? '3 km model' : 'US grid';
@@ -221,49 +293,53 @@ export function showSaltCalculator(
     const overall =
       summary.counts.high > 0 ? 'High' : summary.counts.medium > 0 ? 'Medium' : 'Low';
     const riskyCount = summary.counts.high + summary.counts.medium;
-    kpiLabel1.textContent = 'Road risk';
-    kpiTotalEl.textContent = overall;
-    kpiMethodEl.textContent =
+    swapText(kpiLabel1, 'Road risk');
+    countTo(kpiTotalEl, overall);
+    swapText(
+      kpiMethodEl,
       overall === 'High'
         ? 'Avoid travel if possible'
         : overall === 'Medium'
           ? 'Watch bridges & hills'
-          : 'Mostly passable';
+          : 'Mostly passable'
+    );
 
-    kpiLabel2.textContent = 'Risky roads';
-    kpiTreatEl.textContent = `${riskyCount} / ${summary.roadsCount}`;
-    kpiLanesEl.textContent = `${summary.counts.high} high · ${summary.counts.medium} med`;
+    swapText(kpiLabel2, 'Risky roads');
+    countTo(kpiTreatEl, `${riskyCount} / ${summary.roadsCount}`);
+    swapText(kpiLanesEl, `${summary.counts.high} high · ${summary.counts.medium} med`);
 
-    kpiLabel3.textContent = 'Bridges & hills';
-    kpiRiskEl.textContent = `${summary.hazardCount}`;
-    kpiMedEl.textContent = 'Freeze-first zones';
+    swapText(kpiLabel3, 'Bridges & hills');
+    countTo(kpiRiskEl, `${summary.hazardCount}`);
+    swapText(kpiMedEl, 'Freeze-first zones');
   } else {
-    kpiLabel1.textContent = 'Total salt';
+    swapText(kpiLabel1, 'Total salt');
     if (summary.totalSaltLb > 0) {
-      kpiTotalEl.textContent = formatSaltTotal(summary.totalSaltLb, summary.totalSaltKg, units);
+      countTo(kpiTotalEl, formatSaltTotal(summary.totalSaltLb, summary.totalSaltKg, units));
       const tons = summary.totalSaltLb / 2000;
       const trucks = Math.max(1, Math.ceil(tons / TONS_PER_TRUCK));
-      kpiMethodEl.textContent =
+      swapText(
+        kpiMethodEl,
         tons >= 1
           ? `~${trucks} truckload${trucks === 1 ? '' : 's'} (10t)`
           : summary.method === 'prewet'
             ? 'Pre-wet NaCl'
-            : 'Dry rock salt';
+            : 'Dry rock salt'
+      );
     } else if (summary.blendOnlyCount > 0) {
-      kpiTotalEl.textContent = 'Blends / sand';
-      kpiMethodEl.textContent = 'Below NaCl cutoff';
+      countTo(kpiTotalEl, 'Blends / sand');
+      swapText(kpiMethodEl, 'Below NaCl cutoff');
     } else {
-      kpiTotalEl.textContent = units === 'metric' ? '0 kg' : '0 lb';
-      kpiMethodEl.textContent = 'No salting needed';
+      countTo(kpiTotalEl, units === 'metric' ? '0 kg' : '0 lb');
+      swapText(kpiMethodEl, 'No salting needed');
     }
 
-    kpiLabel2.textContent = 'Treat routes';
-    kpiTreatEl.textContent = `${summary.treatRoadCount} / ${summary.roadsCount}`;
-    kpiLanesEl.textContent = formatLaneDistance(summary.totalLaneMiles, summary.totalLaneKm, units);
+    swapText(kpiLabel2, 'Treat routes');
+    countTo(kpiTreatEl, `${summary.treatRoadCount} / ${summary.roadsCount}`);
+    swapText(kpiLanesEl, formatLaneDistance(summary.totalLaneMiles, summary.totalLaneKm, units));
 
-    kpiLabel3.textContent = 'Priority risk';
-    kpiRiskEl.textContent = `${summary.counts.high} high`;
-    kpiMedEl.textContent = `${summary.counts.medium} med · ${summary.hazardCount} zones`;
+    swapText(kpiLabel3, 'Priority risk');
+    countTo(kpiRiskEl, `${summary.counts.high} high`);
+    swapText(kpiMedEl, `${summary.counts.medium} med · ${summary.hazardCount} zones`);
   }
 
   // Contextual method explanation (Crew mode)
@@ -309,6 +385,9 @@ export function showSaltCalculator(
 }
 
 export function hideSaltCalculator(): void {
+  loading = false;
+  panel.classList.remove('is-loading', 'is-refreshing');
+  weatherBadgeEl.classList.remove('shimmer-text');
   panel.hidden = true;
   document.body.classList.remove('salt-open');
   lastSummary = null;
@@ -324,6 +403,9 @@ function renderRoadList(
   audience: AudienceMode
 ): void {
   const filtered = summary.items.filter((item) => matchesFilter(item, activeFilter));
+  const reveal = revealNext;
+  revealNext = false;
+  roadListEl.classList.toggle('is-revealing', reveal);
   if (filtered.length === 0) {
     const emptyMsg =
       summary.roadScope === 'county' && summary.roadsCount === 0
@@ -334,7 +416,7 @@ function renderRoadList(
   }
 
   const shown = filtered.slice(0, MAX_LIST_ITEMS);
-  const rows = shown.map((item) => {
+  const rows = shown.map((item, index) => {
     const color = RISK_LEVELS[item.level].color;
     const chips: string[] = [];
     if (audience === 'crew' && summary.roadScope === 'all' && item.road.jurisdiction === 'county') {
@@ -411,7 +493,7 @@ function renderRoadList(
     }
 
     return `
-      <li>
+      <li style="--i:${index}">
         <button type="button" class="salt-road-btn" data-road-id="${item.road.id}">
           <span class="salt-road-btn__dot" style="background:${color}" aria-hidden="true"></span>
           <span class="salt-road-btn__main">

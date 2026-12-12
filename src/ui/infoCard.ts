@@ -1,5 +1,7 @@
 // Spot weather, driving-window outlook & quick action card shown when tapping
 // or searching a location. Adapts wording for Driver vs. Crew/County modes.
+// Motion: the place name and advice reveal word by word, numbers roll to
+// their new values, and "Set home" works like a like button.
 
 import { windChillF } from '../guidance/conditions';
 import type { AudienceMode } from '../map/roadsLayer';
@@ -7,6 +9,7 @@ import type { PointReport, PointSeries } from '../weather/forecast';
 import { RISK_LEVELS, assessRoadRisk, riskLevel } from '../weather/risk';
 import { formatHour, getElement, hoursFromNow } from './dom';
 import { analyzeDrivingWindow } from './mode';
+import { countTo, likeBurst, revealText, swapText, tiltAll } from './motion';
 import { formatInches, formatSnowRate, formatTemp } from './units';
 import type { UnitSystem } from './units';
 
@@ -44,7 +47,20 @@ export function setupInfoCard(callbacks: InfoCardCallbacks): void {
   roadsBtn.addEventListener('click', callbacks.onSeeRoads);
   countyBtn.addEventListener('click', callbacks.onSeeCounty);
   guideBtn.addEventListener('click', callbacks.onOpenGuide);
-  homeBtn.addEventListener('click', callbacks.onToggleHome);
+  homeBtn.addEventListener('click', () => {
+    callbacks.onToggleHome();
+    // Celebrate saving (not removing) the home town.
+    if (homeBtn.getAttribute('aria-pressed') === 'true') likeBurst(homeBtn);
+  });
+  tiltAll(card, '.stat-cell', 8);
+}
+
+/**
+ * While the sharper local 3 km forecast loads, show the numbers as soft
+ * placeholders; when it arrives they roll into their new values.
+ */
+export function setInfoCardLoading(loading: boolean): void {
+  card.classList.toggle('is-upgrading', loading);
 }
 
 export function showInfoCard(
@@ -60,6 +76,7 @@ export function showInfoCard(
   }
 ): void {
   const { units, audience, isHome } = options;
+  const opening = card.hidden === true;
   const assess = assessRoadRisk({
     tempF: report.tempF,
     dewPointF: report.dewPointF,
@@ -73,63 +90,66 @@ export function showInfoCard(
   const level = report.source === 'local' ? assess.level : riskLevel(report.iceRisk || 0);
   const info = RISK_LEVELS[level];
 
-  place.textContent = placeName;
-  time.textContent = `${formatHour(when)} · ${hoursFromNow(hourIndex)}`;
+  revealText(place, placeName, opening);
+  swapText(time, `${formatHour(when)} · ${hoursFromNow(hourIndex)}`);
   sourceBadge.hidden = report.source !== 'local';
   sourceBadge.textContent = 'Local 3 km';
 
   homeBtn.setAttribute('aria-pressed', String(isHome));
   homeBtn.title = isHome ? 'Saved as your home town (click to remove)' : 'Save as your home town';
   const homeLabel = homeBtn.querySelector('span');
-  if (homeLabel) homeLabel.textContent = isHome ? 'Home ✓' : 'Set home';
+  if (homeLabel) swapText(homeLabel, isHome ? 'Home ✓' : 'Set home');
 
   badge.className = `risk-badge risk-badge--${level}`;
-  badge.textContent = report.freezingRain ? 'Freezing rain' : `${info.label} ice risk`;
+  swapText(badge, report.freezingRain ? 'Freezing rain' : `${info.label} ice risk`);
 
+  let adviceText: string;
   if (report.freezingRain) {
-    advice.textContent = 'Freezing rain glazes roads and bridges rapidly. Delay travel if possible.';
+    adviceText = 'Freezing rain glazes roads and bridges rapidly. Delay travel if possible.';
   } else if (assess.solarWarmingF >= 2.5 && level === 'low' && report.tempF <= 33) {
-    advice.textContent = 'Direct sunlight is warming pavement above freezing despite cold air. Watch shaded bridges.';
+    adviceText = 'Direct sunlight is warming pavement above freezing despite cold air. Watch shaded bridges.';
   } else if (assess.groundOffsetF <= -2 && level !== 'low') {
-    advice.textContent = 'Cold-soaked ground is freezing wet pavement even near or slightly above 32°F.';
+    adviceText = 'Cold-soaked ground is freezing wet pavement even near or slightly above 32°F.';
   } else if (assess.dryCold) {
-    advice.textContent =
+    adviceText =
       audience === 'driver'
         ? 'Cold air, but dry pavement means roads are unlikely to freeze right now.'
         : 'Cold air, but dry pavement limits road icing. Watch bridges if moisture arrives.';
   } else if (assess.frostRisk) {
-    advice.textContent = 'High humidity near freezing: watch for black ice and frost on bridges.';
+    adviceText = 'High humidity near freezing: watch for black ice and frost on bridges.';
   } else {
-    advice.textContent = info.advice;
+    adviceText = info.advice;
   }
+  revealText(advice, adviceText, opening);
 
   // 48-hour driving-window summary ("Worst roads: Thu 4 AM – 9 AM")
   const drivingWindow = analyzeDrivingWindow(series);
   windowEl.dataset.tone = drivingWindow.tone;
-  windowTitle.textContent = drivingWindow.headline;
-  windowDetail.textContent = drivingWindow.detail;
+  swapText(windowTitle, drivingWindow.headline);
+  swapText(windowDetail, drivingWindow.detail);
 
-  temp.textContent = formatTemp(report.tempF, units);
-  feels.textContent = formatTemp(windChillF(report.tempF, report.windMph), units);
-  depthLabel.textContent = audience === 'driver' ? 'Snowpack' : 'On ground';
-  depth.textContent = formatInches(report.snowDepthIn, units);
+  if (opening) [temp, feels, depth, newSnow].forEach((dd) => delete dd.dataset.countText);
+  countTo(temp, formatTemp(report.tempF, units));
+  countTo(feels, formatTemp(windChillF(report.tempF, report.windMph), units));
+  swapText(depthLabel, audience === 'driver' ? 'Snowpack' : 'On ground');
+  countTo(depth, formatInches(report.snowDepthIn, units));
 
   if (Math.round(hourIndex) === 0) {
-    newSnowLabel.textContent = 'Snow rate';
-    newSnow.textContent = formatSnowRate(report.snowRateIn, units);
+    swapText(newSnowLabel, 'Snow rate');
+    countTo(newSnow, formatSnowRate(report.snowRateIn, units));
   } else {
-    newSnowLabel.textContent = 'New snow';
-    newSnow.textContent = formatInches(report.snowTotalIn, units);
+    swapText(newSnowLabel, 'New snow');
+    countTo(newSnow, formatInches(report.snowTotalIn, units));
   }
 
   if (audience === 'driver') {
-    roadsBtn.textContent = 'Check local roads';
+    swapText(roadsBtn, 'Check local roads');
     countyBtn.hidden = true;
-    guideBtn.textContent = 'What should I do?';
+    swapText(guideBtn, 'What should I do?');
   } else {
-    roadsBtn.textContent = 'Town salt';
+    swapText(roadsBtn, 'Town salt');
     countyBtn.hidden = false;
-    guideBtn.textContent = 'Alerts';
+    swapText(guideBtn, 'Alerts');
   }
 
   card.hidden = false;

@@ -3220,3 +3220,1016 @@ body.commute-open #commute-btn svg {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* =========================================================================
+   Motion
+   Transitions and small interactions. The helpers that drive them are in
+   src/ui/motion.ts. Rules of thumb:
+   - Entrances use opacity + `translate`/`scale` (the separate properties, so
+     they never fight an element's own `transform`, e.g. the toast's centering).
+   - Everything is decoration: the real text is always in the page.
+   - With "reduce motion" on, the block near the top of this file shortens
+     every animation to nothing, and the JS helpers skip their effects.
+   ========================================================================= */
+
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --skel-base: rgba(232, 234, 237, 0.07);
+  --skel-glow: rgba(138, 180, 248, 0.2);
+  --skel-glow-2: rgba(194, 231, 255, 0.12);
+  --shimmer-hi: #ffffff;
+  /* Lets height: auto animate (used by the opening <details> below). */
+  interpolate-size: allow-keywords;
+}
+:root[data-theme='light'] {
+  --skel-base: rgba(60, 64, 67, 0.08);
+  --skel-glow: rgba(26, 115, 232, 0.14);
+  --skel-glow-2: rgba(255, 255, 255, 0.85);
+  --shimmer-hi: #1a73e8;
+}
+
+@keyframes m-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes m-rise {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+}
+@keyframes m-item-in {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+
+/* ---------- Panel entrances ---------- */
+
+.info-card:not([hidden]),
+.commute-panel:not([hidden]) {
+  animation: m-card-in 0.46s var(--ease-out);
+}
+.salt-calc:not([hidden]) {
+  animation: m-sheet-in 0.48s var(--ease-out);
+}
+@keyframes m-card-in {
+  from {
+    opacity: 0;
+    translate: 0 18px;
+    scale: 0.97;
+    filter: blur(4px);
+  }
+}
+@keyframes m-sheet-in {
+  from {
+    opacity: 0;
+    translate: 0 28px;
+  }
+}
+@media (min-width: 760px) {
+  @keyframes m-sheet-in {
+    from {
+      opacity: 0;
+      translate: 26px 0;
+      filter: blur(4px);
+    }
+  }
+}
+.area-actions:not([hidden]) .pill-btn:not([hidden]) {
+  animation: m-pill-in 0.46s var(--ease-spring) both;
+}
+.area-actions .pill-btn:nth-child(2) {
+  animation-delay: 50ms;
+}
+.area-actions .pill-btn:nth-child(3) {
+  animation-delay: 100ms;
+}
+@keyframes m-pill-in {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+    scale: 0.85;
+  }
+}
+.alert-strip:not([hidden]) {
+  animation: m-rise 0.4s var(--ease-out);
+}
+.guide-btn__alert:not([hidden]) {
+  animation: m-badge-in 0.55s var(--ease-spring), alert-pulse 1.6s 0.55s ease-in-out infinite;
+}
+@keyframes m-badge-in {
+  from {
+    scale: 0;
+    rotate: -90deg;
+  }
+}
+.welcome:not([hidden]) {
+  animation: m-fade-in 0.25s ease;
+}
+.welcome:not([hidden]) .welcome__card {
+  animation: m-modal-in 0.5s var(--ease-spring);
+}
+@keyframes m-modal-in {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+    scale: 0.92;
+  }
+}
+.welcome:not([hidden]) .model-steps li {
+  animation: m-rise 0.45s var(--ease-out) both;
+}
+.model-steps li:nth-child(1) { animation-delay: 140ms; }
+.model-steps li:nth-child(2) { animation-delay: 200ms; }
+.model-steps li:nth-child(3) { animation-delay: 260ms; }
+.model-steps li:nth-child(4) { animation-delay: 320ms; }
+
+/* Search suggestions drop down, rows drift in one by one. */
+.search__results:not([hidden]) {
+  animation: m-drop-in 0.24s var(--ease-out);
+  transform-origin: top center;
+}
+.search__results:not([hidden]) li {
+  animation: m-item-in 0.32s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 24ms);
+}
+@keyframes m-drop-in {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+    scale: 0.98;
+  }
+}
+
+/* Guide: tiles and cards rise in when the guide opens. */
+.guide.is-opening .g-tile,
+.guide.is-opening .g-status,
+.guide.is-opening .g-days {
+  animation: m-rise 0.5s var(--ease-out) both;
+  animation-delay: calc(120ms + var(--i, 0) * 45ms);
+}
+
+/* Road list rows rise in after loading. */
+.salt-calc__list.is-revealing > li {
+  animation: m-rise 0.42s var(--ease-out) both;
+  animation-delay: calc(min(var(--i, 0), 14) * 26ms);
+}
+
+/* ---------- Toast open / close ---------- */
+
+.toast.is-entering {
+  animation: m-toast-in 0.5s var(--ease-spring);
+}
+.toast.is-leaving {
+  animation: m-toast-out 0.26s ease-in forwards;
+}
+@keyframes m-toast-in {
+  from {
+    opacity: 0;
+    translate: 0 -16px;
+    scale: 0.88;
+    filter: blur(3px);
+  }
+}
+@keyframes m-toast-out {
+  to {
+    opacity: 0;
+    translate: 0 -10px;
+    scale: 0.94;
+    filter: blur(2px);
+  }
+}
+.toast__msg {
+  display: inline-block;
+}
+
+/* ---------- Text state swap, number pop-in, text reveal ---------- */
+
+.m-swap {
+  animation: m-swap-in 0.42s var(--ease-out);
+}
+span.m-swap,
+strong.m-swap,
+a.m-swap,
+input.m-swap {
+  display: inline-block;
+}
+@keyframes m-swap-in {
+  from {
+    opacity: 0;
+    translate: 0 0.5em;
+    filter: blur(4px);
+  }
+}
+.m-swap-soft {
+  animation: m-fade-in 0.3s ease;
+}
+.m-pop {
+  animation: m-pop 0.55s var(--ease-spring);
+}
+@keyframes m-pop {
+  0% {
+    opacity: 0.25;
+    scale: 0.82;
+    filter: blur(2px);
+  }
+  60% {
+    opacity: 1;
+    scale: 1.06;
+    filter: blur(0);
+  }
+  100% {
+    scale: 1;
+  }
+}
+.m-word {
+  display: inline-block;
+  animation: m-word-in 0.6s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 32ms);
+}
+@keyframes m-word-in {
+  from {
+    opacity: 0;
+    translate: 0 0.55em;
+    filter: blur(6px);
+  }
+}
+
+/* ---------- Shimmer text (loading messages) ---------- */
+
+.shimmer-text {
+  --shimmer-base: var(--text);
+  color: transparent;
+  background: linear-gradient(
+      100deg,
+      var(--shimmer-base) 35%,
+      var(--shimmer-hi) 50%,
+      var(--shimmer-base) 65%
+    )
+    0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: m-shimmer 1.7s linear infinite;
+}
+.demo-menu__sub.shimmer-text,
+.source-pill.shimmer-text {
+  --shimmer-base: var(--muted);
+}
+@keyframes m-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+
+/* ---------- Skeleton loader with an organic shimmer ---------- */
+/* Soft blobs of light drift across the placeholder instead of a hard stripe. */
+
+.skel,
+.info-card.is-upgrading .stat-cell dd,
+.salt-calc.is-loading .kpi-tile__value,
+.salt-calc.is-loading .kpi-tile__sub {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 7px;
+  background: var(--skel-base);
+  color: transparent !important;
+}
+.skel::after,
+.info-card.is-upgrading .stat-cell dd::after,
+.salt-calc.is-loading .kpi-tile__value::after,
+.salt-calc.is-loading .kpi-tile__sub::after {
+  content: '';
+  position: absolute;
+  inset: -70% -40%;
+  background:
+    radial-gradient(34% 55% at 25% 50%, var(--skel-glow), transparent 72%),
+    radial-gradient(28% 46% at 68% 42%, var(--skel-glow-2), transparent 72%),
+    radial-gradient(22% 40% at 48% 72%, var(--skel-glow), transparent 72%);
+  filter: blur(6px);
+  animation: m-organic 2.6s ease-in-out infinite alternate;
+}
+@keyframes m-organic {
+  0% {
+    transform: translateX(-32%) rotate(-5deg) scale(1);
+  }
+  50% {
+    transform: translateX(4%) rotate(3deg) scale(1.18);
+  }
+  100% {
+    transform: translateX(34%) rotate(-2deg) scale(0.94);
+  }
+}
+.skel-line {
+  display: block;
+  height: 10px;
+  margin: 7px 0;
+}
+.skel-line--lg {
+  height: 14px;
+}
+.stat-cell dd {
+  transition: color 0.35s ease;
+}
+.salt-calc.is-loading .kpi-tile__value {
+  min-height: 20px;
+  min-width: 56%;
+}
+.salt-calc.is-loading .kpi-tile__sub {
+  min-height: 10px;
+  min-width: 70%;
+  margin-top: 4px;
+}
+.salt-calc.is-loading .road-scope-bar,
+.salt-calc.is-loading .salt-crew-controls,
+.salt-calc.is-loading .salt-calc__filters {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.skel-row {
+  display: grid;
+  grid-template-columns: 10px 1fr 54px;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--line);
+  animation: m-fade-in 0.3s ease both;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+.skel-row .skel-line {
+  margin: 4px 0;
+}
+.skel-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.skel-pill {
+  height: 22px;
+  border-radius: 999px;
+}
+.salt-calc.is-refreshing .salt-calc__list {
+  opacity: 0.5;
+  transition: opacity 0.3s ease;
+}
+.salt-calc.is-refreshing #salt-refresh-btn svg {
+  animation: spin 0.9s linear infinite;
+}
+
+/* ---------- 3D tilt ---------- */
+
+.m-tilt {
+  position: relative;
+  transform: perspective(800px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  transition: transform 0.55s var(--ease-out), box-shadow 0.3s ease, background 0.3s ease;
+}
+.m-tilt.is-tilting {
+  transition: transform 0.1s linear, box-shadow 0.3s ease, background 0.3s ease;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.26);
+  z-index: 2;
+}
+.m-tilt::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at var(--glare-x, 50%) var(--glare-y, 50%),
+    rgba(255, 255, 255, 0.14),
+    transparent 62%
+  );
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.m-tilt.is-tilting::after {
+  opacity: 1;
+}
+.kpi-tile.m-tilt.is-tilting,
+.demo-menu__item.m-tilt.is-tilting {
+  box-shadow: none;
+  background: var(--panel-hover);
+}
+
+/* ---------- Error shake ---------- */
+
+.m-shake {
+  animation: m-shake 0.5s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+.m-shake,
+.m-error-flash {
+  border-color: rgba(234, 67, 53, 0.75) !important;
+  box-shadow: 0 0 0 2px rgba(234, 67, 53, 0.45) !important;
+}
+.m-error-flash {
+  animation: m-fade-in 0.3s ease;
+}
+@keyframes m-shake {
+  10%,
+  90% {
+    translate: -1px 0;
+  }
+  20%,
+  80% {
+    translate: 3px 0;
+  }
+  30%,
+  50%,
+  70% {
+    translate: -6px 0;
+  }
+  40%,
+  60% {
+    translate: 6px 0;
+  }
+}
+
+/* ---------- Confetti, like button, success check ---------- */
+
+.m-confetti {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  overflow: hidden;
+  pointer-events: none;
+}
+.m-confetti span {
+  position: absolute;
+  display: block;
+  will-change: transform, opacity;
+}
+.m-confetti .m-like-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.home-pin-btn {
+  position: relative;
+  transition: background 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+}
+.home-pin-btn svg path {
+  transition: fill-opacity 0.3s ease;
+  fill: currentColor;
+  fill-opacity: 0;
+}
+.home-pin-btn[aria-pressed='true'] svg path {
+  fill-opacity: 0.3;
+}
+.m-liked {
+  animation: m-like-pop 0.55s var(--ease-spring);
+}
+.m-liked svg {
+  animation: m-like-icon 0.6s var(--ease-spring);
+}
+.home-pin-btn.m-liked::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 17px;
+  height: 17px;
+  margin-top: -8.5px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  animation: m-ring 0.6s ease-out forwards;
+  pointer-events: none;
+}
+@keyframes m-like-pop {
+  0% { scale: 1; }
+  30% { scale: 0.9; }
+  70% { scale: 1.07; }
+  100% { scale: 1; }
+}
+@keyframes m-like-icon {
+  0% { scale: 1; }
+  25% { scale: 0.55; }
+  60% { scale: 1.4; }
+  100% { scale: 1; }
+}
+@keyframes m-ring {
+  from {
+    scale: 0.4;
+    opacity: 1;
+  }
+  to {
+    scale: 2.4;
+    opacity: 0;
+  }
+}
+
+.m-check {
+  flex: none;
+}
+.m-check__ring,
+.m-check__tick {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+.m-check__ring {
+  stroke-width: 2;
+  opacity: 0.55;
+  animation: m-draw 0.45s var(--ease-out) forwards;
+}
+.m-check__tick {
+  stroke-width: 2.6;
+  animation: m-draw 0.34s 0.26s var(--ease-out) forwards;
+}
+@keyframes m-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.is-success {
+  color: var(--low-ink) !important;
+  border-color: color-mix(in srgb, var(--risk-low) 55%, transparent) !important;
+  background: color-mix(in srgb, var(--risk-low) 14%, transparent) !important;
+  justify-content: center;
+  transition: background 0.3s ease, color 0.3s ease, border-color 0.3s ease;
+}
+.action-btn--primary.is-success {
+  color: #fff !important;
+  background: #188038 !important;
+}
+
+/* ---------- Input clear with dissolve ---------- */
+
+.field-clear {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--panel-hover);
+  color: var(--muted);
+  animation: m-clear-in 0.3s var(--ease-spring);
+  transition: background 0.2s ease, color 0.2s ease, scale 0.2s var(--ease-spring);
+}
+.field-clear svg {
+  width: 13px;
+  height: 13px;
+}
+.field-clear:hover {
+  color: var(--text);
+  background: var(--line);
+}
+.field-clear:active {
+  scale: 0.82;
+}
+/* Hide the "x" whenever the field is empty (the placeholder is showing). */
+input:placeholder-shown + .field-clear {
+  display: none;
+}
+@keyframes m-clear-in {
+  from {
+    opacity: 0;
+    scale: 0.4;
+    rotate: -90deg;
+  }
+}
+.has-clear::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  display: none;
+}
+.commute-field__box .field-clear {
+  position: absolute;
+  right: 7px;
+  top: 7px;
+}
+.commute-field input.has-clear {
+  padding-right: 36px;
+}
+.m-dissolve {
+  position: fixed;
+  z-index: 4000;
+  overflow: hidden;
+  white-space: pre;
+  pointer-events: none;
+}
+.m-dissolve span {
+  display: inline-block;
+}
+
+/* ---------- Sliding toggle thumb ---------- */
+
+.has-thumb {
+  position: relative;
+  isolation: isolate;
+}
+.m-thumb {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  border-radius: 999px;
+  background: var(--tonal-bg);
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+.has-thumb > button,
+.has-thumb > label {
+  position: relative;
+  z-index: 1;
+  transition: color 0.25s ease, background 0.2s ease;
+}
+.has-thumb > [aria-pressed='true'],
+.has-thumb > [aria-selected='true'] {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.segmented .m-thumb {
+  border-radius: 8px;
+  background: var(--seg-on);
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.14);
+}
+.salt-calc__filters .m-thumb {
+  border-radius: 0;
+  background: transparent;
+  border-bottom: 2.5px solid var(--accent);
+}
+.salt-calc__filters.has-thumb .salt-filter-btn {
+  border-bottom-color: transparent !important;
+}
+
+/* ---------- Dropdown menu morph ---------- */
+
+.demo-menu.is-morphing > *,
+.demo-menu.is-morphing .demo-menu__item {
+  animation: m-item-in 0.42s var(--ease-out) both;
+  animation-delay: calc(90ms + var(--i, 0) * 30ms);
+}
+.demo-menu.is-morphing .demo-menu__list {
+  animation: none;
+}
+.demo-menu.is-morphing .demo-menu__item {
+  animation-delay: calc(150ms + var(--j, 0) * 24ms);
+}
+
+/* ---------- Icon swaps ---------- */
+
+.m-icon-in {
+  animation: m-icon-in 0.55s var(--ease-spring);
+}
+@keyframes m-icon-in {
+  from {
+    opacity: 0;
+    rotate: -120deg;
+    scale: 0.3;
+  }
+}
+.play-btn svg {
+  transition: opacity 0.22s ease, rotate 0.4s var(--ease-spring), scale 0.4s var(--ease-spring);
+}
+.play-btn__pause,
+.is-playing .play-btn__play {
+  rotate: -90deg;
+  scale: 0.4;
+}
+.is-playing .play-btn__pause {
+  rotate: 0deg;
+  scale: 1;
+}
+.m-spin-half svg {
+  animation: m-spin-half 0.5s var(--ease-spring);
+}
+@keyframes m-spin-half {
+  from {
+    rotate: -180deg;
+  }
+}
+
+/* Theme switch: the new colors spread out in a circle from the button. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-new(root) {
+  animation: m-theme-reveal 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+@keyframes m-theme-reveal {
+  from {
+    clip-path: circle(0 at var(--vt-x, 100%) var(--vt-y, 0));
+  }
+  to {
+    clip-path: circle(150vmax at var(--vt-x, 100%) var(--vt-y, 0));
+  }
+}
+
+/* ---------- GUI plus reveal & smooth <details> ---------- */
+
+.salt-calc__procedure summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  list-style: none;
+}
+.salt-calc__procedure summary::-webkit-details-marker {
+  display: none;
+}
+.m-plus {
+  position: relative;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  transition: rotate 0.45s var(--ease-spring), background 0.25s ease;
+}
+.m-plus::before,
+.m-plus::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 1.8px;
+  margin: -0.9px 0 0 -4px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.m-plus::after {
+  rotate: 90deg;
+}
+summary:hover .m-plus {
+  scale: 1.1;
+}
+details[open] > summary .m-plus {
+  rotate: 135deg;
+  background: var(--panel-hover);
+}
+/* Browsers that support it open/close <details> with a smooth height change. */
+.g-row::details-content,
+.salt-calc__procedure::details-content {
+  block-size: 0;
+  overflow-y: clip;
+  transition: block-size 0.38s var(--ease-out), content-visibility 0.38s allow-discrete;
+}
+.g-row[open]::details-content,
+.salt-calc__procedure[open]::details-content {
+  block-size: auto;
+}
+
+/* ---------- "Learn more" links ---------- */
+/* An underline grows in from the left and the arrow nudges forward. */
+
+.g-link,
+.alert-strip__go,
+.salt-calc__full-btn,
+.tip-source,
+.salt-calc__procedure a,
+.g-footer a,
+.fineprint a {
+  text-decoration: none;
+  background-image: linear-gradient(currentColor, currentColor);
+  background-position: 0 100%;
+  background-repeat: no-repeat;
+  background-size: 0% 1.5px;
+  transition: background-size 0.38s var(--ease-out), color 0.2s ease;
+}
+.g-link:hover,
+.g-link:focus-visible,
+.alert-strip:hover .alert-strip__go,
+.salt-calc__full-btn:hover,
+.tip-source:hover,
+.salt-calc__procedure a:hover,
+.g-footer a:hover,
+.fineprint a:hover {
+  background-size: 100% 1.5px;
+}
+.m-arrow {
+  display: inline-block;
+  transition: translate 0.38s var(--ease-spring);
+}
+.g-link:hover .m-arrow,
+.alert-strip:hover .m-arrow,
+.salt-calc__full-btn:hover .m-arrow {
+  translate: 4px 0;
+}
+
+/* ---------- Avatar group (sources) ---------- */
+
+.m-avatars {
+  display: inline-flex;
+  align-items: center;
+  padding-left: 8px;
+  vertical-align: middle;
+}
+.m-avatar {
+  position: relative;
+  z-index: calc(20 - var(--i, 0));
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-left: -9px;
+  border-radius: 50%;
+  border: 2px solid var(--sheet);
+  background: hsl(var(--hue, 210) 52% 40%);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  transition: margin 0.4s var(--ease-spring), translate 0.3s var(--ease-spring), scale 0.3s var(--ease-spring);
+}
+.welcome .m-avatar {
+  border-color: var(--panel-solid);
+}
+.m-avatars:hover .m-avatar,
+.m-avatars:focus-within .m-avatar {
+  margin-left: 3px;
+}
+.m-avatar:hover,
+.m-avatar:focus-visible {
+  z-index: 30;
+  translate: 0 -3px;
+  scale: 1.1;
+}
+.m-avatar::after {
+  content: attr(data-label);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  translate: -50% 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--sheet);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, translate 0.25s var(--ease-out);
+}
+.m-avatar:first-child::after {
+  left: 0;
+  translate: 0 4px;
+}
+.m-avatar:hover::after,
+.m-avatar:focus-visible::after {
+  opacity: 1;
+  translate: -50% 0;
+}
+.m-avatar:first-child:hover::after,
+.m-avatar:first-child:focus-visible::after {
+  translate: 0 0;
+}
+.m-avatars-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* ---------- Card stack (several NWS alerts) ---------- */
+
+.m-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.m-stack > .g-card {
+  position: relative;
+  transform-origin: top center;
+  transition: margin-top 0.5s var(--ease-out), scale 0.5s var(--ease-out), opacity 0.35s ease,
+    box-shadow 0.3s ease;
+}
+.m-stack:not(.is-open) > .g-card {
+  cursor: pointer;
+}
+.m-stack:not(.is-open) > .g-card:not(:first-child) {
+  margin-top: var(--tuck, 0px);
+  scale: calc(1 - var(--depth, 0) * 0.045);
+  opacity: calc(1 - var(--depth, 0) * 0.28);
+}
+.m-stack:not(.is-open) > .g-card:first-child {
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.18);
+}
+@media (hover: hover) {
+  .m-stack:hover > .g-card:not(:first-child) {
+    margin-top: 0;
+    scale: 1;
+    opacity: 1;
+  }
+}
+.m-stack:focus-within > .g-card:not(:first-child) {
+  margin-top: 0;
+  scale: 1;
+  opacity: 1;
+}
+
+/* ---------- Checklist check ---------- */
+
+.check {
+  position: relative;
+  display: grid;
+  width: 22px;
+  height: 22px;
+}
+.check svg {
+  position: absolute;
+  inset: 0;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+}
+.check path {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.32s 0.08s var(--ease-out);
+}
+.checklist .check input::after {
+  display: none;
+}
+.checklist .check input:checked + svg path {
+  stroke-dashoffset: 0;
+}
+.checklist .check input:checked {
+  animation: m-check-pop 0.45s var(--ease-spring);
+}
+@keyframes m-check-pop {
+  0% { scale: 1; }
+  35% { scale: 0.8; }
+  70% { scale: 1.12; }
+  100% { scale: 1; }
+}
+.checklist .check::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.checklist .check:has(input:checked)::before {
+  animation: m-check-ring 0.55s ease-out;
+}
+@keyframes m-check-ring {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--risk-low) 60%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+/* The tip text gets a line drawn through it, left to right. */
+.checklist input:checked + span,
+.checklist .check:has(input:checked) + span {
+  text-decoration: none;
+}
+.strike {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-position: 0 58%;
+  background-repeat: no-repeat;
+  background-size: 0% 1.5px;
+  transition: background-size 0.45s var(--ease-out), color 0.3s ease;
+}
+.checklist label:has(input:checked) .strike {
+  background-size: 100% 1.5px;
+  color: var(--muted);
+}
+
+/* Commute result and busy buttons */
+.commute-result:not([hidden]) {
+  animation: m-rise 0.45s var(--ease-out);
+}
+.action-btn.is-busy::before {
+  content: '';
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 7px;
+  vertical-align: -1px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+/* The top bar sits below open panels; lift it while its own menus are open
+   so Quick jump and search suggestions are never hidden behind a panel. */
+.topbar:has(.demo-menu:not([hidden]), .search__results:not([hidden])) {
+  z-index: 1300;
+}

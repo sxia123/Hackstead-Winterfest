@@ -27,7 +27,13 @@ import { setupCommutePanel } from './ui/commute';
 import { getElement } from './ui/dom';
 import { hideGuide, isGuideOpen, setupGuide, showGuide } from './ui/guide';
 import { fillIcons } from './ui/icons';
-import { hideInfoCard, isInfoCardOpen, setupInfoCard, showInfoCard } from './ui/infoCard';
+import {
+  hideInfoCard,
+  isInfoCardOpen,
+  setInfoCardLoading,
+  setupInfoCard,
+  showInfoCard,
+} from './ui/infoCard';
 import { renderLegend } from './ui/legend';
 import {
   clearHomePlace,
@@ -40,10 +46,23 @@ import {
 } from './ui/mode';
 import type { HomePlace } from './ui/mode';
 import {
+  addSlidingThumb,
+  addTilt,
+  avatarGroup,
+  morphClose,
+  morphOpen,
+  revealText,
+  swapText,
+  tiltAll,
+} from './ui/motion';
+import {
+  cancelSaltCalculatorLoading,
   hideSaltCalculator,
+  isSaltCalculatorLoading,
   isSaltCalculatorOpen,
   setupSaltCalculator,
   showSaltCalculator,
+  showSaltCalculatorLoading,
 } from './ui/saltCalculator';
 import { setupSearch } from './ui/search';
 import type { Place } from './ui/search';
@@ -225,7 +244,7 @@ function redrawTime(): void {
       audience: state.audience,
       localForecast: state.localForecast,
     });
-    if (isSaltCalculatorOpen()) {
+    if (isSaltCalculatorOpen() && !isSaltCalculatorLoading()) {
       showSaltCalculator(
         summary,
         state.stateOverride,
@@ -266,6 +285,11 @@ layerButtons.forEach((button) => {
 });
 renderLegend(LAYERS[state.layer], state.units);
 
+// One highlight that slides between the selected buttons.
+document
+  .querySelectorAll<HTMLElement>('.mode-switch, .unit-switch, .layers')
+  .forEach(addSlidingThumb);
+
 const snowToggle = getElement('snow-toggle', HTMLInputElement);
 snowToggle.addEventListener('change', () => snow.setEnabled(snowToggle.checked));
 
@@ -285,11 +309,10 @@ function applyAudienceMode(mode: AudienceMode): void {
   modeDriverBtn.setAttribute('aria-pressed', String(mode === 'driver'));
   modeCrewBtn.setAttribute('aria-pressed', String(mode === 'crew'));
 
-  brandSubEl.textContent =
-    mode === 'driver' ? 'Driver Ice & Storm Guide' : 'County & Town DOT Dispatch';
-  layerDepthLabel.textContent = mode === 'driver' ? 'Snowpack' : 'On ground';
-  precipToggleLabel.textContent = mode === 'driver' ? 'Snow/Rain' : 'Precip';
-  townBtnLabel.textContent = mode === 'driver' ? 'Check local roads' : 'Full town';
+  swapText(brandSubEl, mode === 'driver' ? 'Driver Ice & Storm Guide' : 'County & Town DOT Dispatch');
+  swapText(layerDepthLabel, mode === 'driver' ? 'Snowpack' : 'On ground');
+  swapText(precipToggleLabel, mode === 'driver' ? 'Snow/Rain' : 'Precip');
+  swapText(townBtnLabel, mode === 'driver' ? 'Check local roads' : 'Full town');
 
   roads.setAudience(mode);
   updateRoadsButton();
@@ -328,7 +351,7 @@ function applyUnits(units: UnitSystem): void {
       units
     );
   }
-  if (!demoMenu.hidden) renderDemoMenu();
+  if (isDemoMenuOpen()) renderDemoMenu();
 }
 
 unitUsBtn.addEventListener('click', () => applyUnits('us'));
@@ -389,8 +412,12 @@ function pickPoint(name: string, latlng: L.LatLng): void {
 async function upgradeSpotLocalForecast(lat: number, lon: number): Promise<void> {
   if (state.localForecast && coversPoint(state.localForecast, lat, lon)) return;
   const reqId = ++spotLocalReq;
+  // Placeholder shimmer on the numbers until the sharper forecast arrives.
+  setInfoCardLoading(true);
   const local = await fetchSpotLocalForecast(lat, lon);
-  if (!local || reqId !== spotLocalReq) return;
+  if (reqId !== spotLocalReq) return;
+  setInfoCardLoading(false);
+  if (!local) return;
   state.localForecast = local;
   if (isInfoCardOpen()) refreshInfoCard();
   if (isGuideOpen() && state.forecast && state.picked) {
@@ -581,19 +608,23 @@ function renderDemoMenu(): void {
     const storm = findActiveStormTarget(fc, state.hour);
     const tempStr = formatTemp(storm.tempF, state.units);
     const snowStr = formatInches(storm.snowRateIn, state.units);
+    demoStormSub.classList.remove('shimmer-text');
     demoStormSub.textContent = storm.hasActiveRisk
       ? `${storm.name} · ${tempStr}${storm.snowRateIn >= 0.3 ? ` · ${snowStr} snow` : ''}`
       : `Calm US forecast — jump to ${storm.name}`;
   } else {
+    demoStormSub.classList.add('shimmer-text');
     demoStormSub.textContent = 'Waiting for US forecast…';
   }
 
   demoPresetsEl.replaceChildren(
-    ...DEMO_PRESETS.map((preset) => {
+    ...DEMO_PRESETS.map((preset, index) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'demo-menu__item';
       btn.setAttribute('role', 'menuitem');
+      btn.style.setProperty('--j', String(Math.min(index, 12)));
+      addTilt(btn, 4);
 
       const left = document.createElement('span');
       left.className = 'demo-menu__item-main';
@@ -639,16 +670,21 @@ function jumpToPlace(name: string, lat: number, lon: number, zoom: number): void
   map.once('moveend', () => pickPoint(name, latlng));
 }
 
+function isDemoMenuOpen(): boolean {
+  return !demoMenu.hidden && !demoMenu.dataset.closing;
+}
+
+/** The menu shrinks back into the Quick jump button. */
 function closeDemoMenu(): void {
-  demoMenu.hidden = true;
   demoBtn.setAttribute('aria-expanded', 'false');
+  morphClose(demoMenu, demoBtn);
 }
 
 demoBtn.addEventListener('click', () => {
-  const willOpen = demoMenu.hidden;
-  if (willOpen) {
+  if (!isDemoMenuOpen()) {
     renderDemoMenu();
-    demoMenu.hidden = false;
+    // The menu grows out of the Quick jump button.
+    morphOpen(demoMenu, demoBtn);
     demoBtn.setAttribute('aria-expanded', 'true');
   } else {
     closeDemoMenu();
@@ -672,7 +708,7 @@ demoStormBtn.addEventListener('click', () => {
 });
 
 document.addEventListener('pointerdown', (event) => {
-  if (!demoMenu.hidden && !(event.target as HTMLElement).closest('.demo-wrap')) {
+  if (isDemoMenuOpen() && !(event.target as HTMLElement).closest('.demo-wrap')) {
     closeDemoMenu();
   }
 });
@@ -760,7 +796,8 @@ function setAreaBoundaryOutline(boundary: TownBoundary): void {
 }
 
 function recalculateRoads(): void {
-  if (!state.forecast || roads.count === 0) return;
+  // While new roads are loading, the old ones will be replaced anyway.
+  if (!state.forecast || roads.count === 0 || isSaltCalculatorLoading()) return;
   const summary = roads.recalculate(state.forecast, state.hour, {
     method: state.saltMethod,
     stateOverride: state.stateOverride,
@@ -803,14 +840,35 @@ function updateRoadsButton(): void {
   countyBtn.hidden = !showCountyBtn;
   areaActions.hidden = !showViewBtn && !showTownBtn && !showCountyBtn;
   if (roadsBtnLabel) {
-    roadsBtnLabel.textContent =
+    swapText(
+      roadsBtnLabel,
       roads.count > 0
         ? state.audience === 'driver'
           ? 'Show road panel'
           : 'Show salt calculator'
-        : 'Roads in view';
+        : 'Roads in view'
+    );
   }
   if (zoom >= ROAD_ZOOM && isInfoCardOpen()) refreshInfoCard();
+}
+
+// Each road load gets a number, so a load that finished (or failed) after a
+// newer one started doesn't close the newer one's placeholders.
+let roadLoadToken = 0;
+
+/** Open the road panel at once with placeholder rows while roads load. */
+function startRoadsSkeleton(title: string): void {
+  hideInfoCard();
+  if (window.innerWidth < 760) commute.close();
+  showSaltCalculatorLoading(title);
+}
+
+/** After a load: if no results replaced the placeholders, put things back. */
+function endRoadsSkeleton(token: number): void {
+  if (token !== roadLoadToken) return;
+  const wasPlaceholder = isSaltCalculatorLoading();
+  cancelSaltCalculatorLoading();
+  if (wasPlaceholder && state.picked && !isGuideOpen() && !commute.isOpen()) refreshInfoCard();
 }
 
 async function loadViewRoads(): Promise<void> {
@@ -830,9 +888,11 @@ async function loadViewRoads(): Promise<void> {
     east: b.getEast(),
   };
   const center = map.getCenter();
+  const token = ++roadLoadToken;
   state.loadingRoads = true;
   areaActions.hidden = true;
   showToast('Loading roads, elevation & local 3 km weather…', { kind: 'loading' });
+  startRoadsSkeleton(state.audience === 'driver' ? 'Checking roads in view…' : 'Loading roads in view…');
   try {
     const [{ roads: found, clamped }, localFc] = await Promise.all([
       fetchRoads(box),
@@ -869,6 +929,7 @@ async function loadViewRoads(): Promise<void> {
       durationMs: 6000,
     });
   } finally {
+    endRoadsSkeleton(token);
     state.loadingRoads = false;
     updateRoadsButton();
   }
@@ -877,9 +938,11 @@ async function loadViewRoads(): Promise<void> {
 async function loadFullTown(lat: number, lon: number): Promise<void> {
   const fc = state.forecast;
   if (!fc || state.loadingRoads) return;
+  const token = ++roadLoadToken;
   state.loadingRoads = true;
   areaActions.hidden = true;
   showToast('Finding official town borders…', { kind: 'loading' });
+  startRoadsSkeleton('Finding town borders…');
   try {
     const boundary = await fetchTownBoundary(lat, lon);
     if (!boundary) {
@@ -957,6 +1020,7 @@ async function loadFullTown(lat: number, lon: number): Promise<void> {
       durationMs: 6000,
     });
   } finally {
+    endRoadsSkeleton(token);
     state.loadingRoads = false;
     updateRoadsButton();
   }
@@ -965,9 +1029,11 @@ async function loadFullTown(lat: number, lon: number): Promise<void> {
 async function loadFullCounty(lat: number, lon: number): Promise<void> {
   const fc = state.forecast;
   if (!fc || state.loadingRoads) return;
+  const token = ++roadLoadToken;
   state.loadingRoads = true;
   areaActions.hidden = true;
   showToast('Finding official US County borders…', { kind: 'loading' });
+  startRoadsSkeleton('Finding county borders…');
   try {
     const boundary = await fetchCountyBoundary(lat, lon);
     if (!boundary) {
@@ -1050,6 +1116,7 @@ async function loadFullCounty(lat: number, lon: number): Promise<void> {
       durationMs: 6000,
     });
   } finally {
+    endRoadsSkeleton(token);
     state.loadingRoads = false;
     updateRoadsButton();
   }
@@ -1059,8 +1126,32 @@ async function loadFullCounty(lat: number, lon: number): Promise<void> {
 
 const welcomeModal = getElement('welcome', HTMLDivElement);
 
+const welcomeTitle = getElement('welcome-title', HTMLHeadingElement);
+tiltAll(welcomeModal, '.model-steps li', 4);
+// The open data behind the model, as badges that spread apart on hover.
+welcomeModal.querySelector('.fineprint')?.after(
+  (() => {
+    const row = document.createElement('div');
+    row.className = 'm-avatars-row fineprint';
+    const label = document.createElement('span');
+    label.textContent = 'Data from';
+    row.append(
+      label,
+      avatarGroup([
+        { label: 'Open-Meteo', short: 'OM', href: 'https://open-meteo.com/' },
+        { label: 'OpenStreetMap', short: 'OSM', href: 'https://www.openstreetmap.org/copyright' },
+        { label: 'OSRM routing', short: 'RT', href: 'https://project-osrm.org/' },
+        { label: 'US Census Bureau', short: 'USC', href: 'https://tigerweb.geo.census.gov/' },
+        { label: 'National Weather Service', short: 'NWS', href: 'https://www.weather.gov/' },
+      ])
+    );
+    return row;
+  })()
+);
+
 function openModelModal(): void {
   welcomeModal.hidden = false;
+  revealText(welcomeTitle, 'How Winter Road Planner Works', true);
   getElement('welcome-ok', HTMLButtonElement).focus();
 }
 
@@ -1077,7 +1168,7 @@ welcomeModal.addEventListener('click', (event) => {
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     if (!welcomeModal.hidden) closeModelModal();
-    if (!demoMenu.hidden) closeDemoMenu();
+    if (isDemoMenuOpen()) closeDemoMenu();
     if (commute.isOpen()) commute.close();
   }
 });
