@@ -16,7 +16,7 @@ export type Theme = 'light' | 'dark';
 const STORAGE_KEY = 'theme-v1'; // same key as the script in index.html
 
 // Browser toolbar color on phones, matching each mode's map background.
-const BAR_COLOR: Record<Theme, string> = { light: '#e9ebee', dark: '#0b0f16' };
+const BAR_COLOR: Record<Theme, string> = { light: '#e8eaed', dark: '#131518' };
 
 const button = getElement('theme-btn', HTMLButtonElement);
 

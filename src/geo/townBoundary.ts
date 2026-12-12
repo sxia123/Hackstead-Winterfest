@@ -8,6 +8,8 @@ import type { BoundingBox, Road } from '../roads';
 
 const TIGERWEB_IDENTIFY =
   'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Places_CouSub_ConCity_SubMCD/MapServer/identify';
+const TIGERWEB_COUNTY_IDENTIFY =
+  'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/identify';
 const TIMEOUT_MS = 10000;
 
 interface RingBox {
@@ -18,7 +20,8 @@ interface RingBox {
 }
 
 export interface TownBoundary {
-  name: string; // e.g. "Montpelier city" or "Stowe town"
+  name: string; // e.g. "Montpelier city", "Stowe town", or "Tompkins County"
+  kind: 'town' | 'county';
   bounds: BoundingBox;
   /** Rings in [lat, lon] order for Leaflet L.polygon. */
   latLngRings: [number, number][][];
@@ -38,6 +41,7 @@ interface TigerResult {
 }
 
 const townCache: TownBoundary[] = [];
+const countyCache: TownBoundary[] = [];
 
 /** Look up the municipal / town border polygon containing (lat, lon). */
 export async function fetchTownBoundary(lat: number, lon: number): Promise<TownBoundary | null> {
@@ -71,9 +75,47 @@ export async function fetchTownBoundary(lat: number, lon: number): Promise<TownB
   const rings = chosen.geometry!.rings!;
   const boundary = buildTownBoundary(
     chosen.attributes?.NAME || chosen.value || 'Town',
+    'town',
     rings
   );
   townCache.push(boundary);
+  return boundary;
+}
+
+/** Look up the official US County / Parish / Borough polygon containing (lat, lon). */
+export async function fetchCountyBoundary(lat: number, lon: number): Promise<TownBoundary | null> {
+  const hit = countyCache.find((c) => c.contains(lat, lon));
+  if (hit) return hit;
+
+  const params = new URLSearchParams({
+    geometry: `${lon},${lat}`,
+    geometryType: 'esriGeometryPoint',
+    sr: '4326',
+    layers: 'all:1',
+    tolerance: '0',
+    mapExtent: `${lon - 0.4},${lat - 0.4},${lon + 0.4},${lat + 0.4}`,
+    imageDisplay: '400,400,96',
+    returnGeometry: 'true',
+    f: 'json',
+  });
+
+  const res = await fetch(`${TIGERWEB_COUNTY_IDENTIFY}?${params}`, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`TIGERweb county lookup returned ${res.status}`);
+
+  const json: { results?: TigerResult[] } = await res.json();
+  const county = (json.results ?? []).find(
+    (r) => Array.isArray(r.geometry?.rings) && r.geometry.rings.length > 0
+  );
+  if (!county) return null;
+
+  const boundary = buildTownBoundary(
+    county.attributes?.NAME || county.value || 'County',
+    'county',
+    county.geometry!.rings!
+  );
+  countyCache.push(boundary);
   return boundary;
 }
 
@@ -118,7 +160,11 @@ function pickBestBoundary(candidates: TigerResult[]): TigerResult {
   return candidates[0];
 }
 
-function buildTownBoundary(name: string, lonLatRings: [number, number][][]): TownBoundary {
+function buildTownBoundary(
+  name: string,
+  kind: 'town' | 'county',
+  lonLatRings: [number, number][][]
+): TownBoundary {
   const boxes = lonLatRings.map(computeRingBox);
   const bounds: BoundingBox = {
     south: Math.min(...boxes.map((b) => b.minLat)),
@@ -132,6 +178,7 @@ function buildTownBoundary(name: string, lonLatRings: [number, number][][]): Tow
 
   return {
     name,
+    kind,
     bounds,
     latLngRings,
     contains(lat: number, lon: number): boolean {

@@ -261,17 +261,40 @@ function writeCache(data: CachedForecast): void {
 /**
  * Blend two neighbouring hours so the timeline can move smoothly between
  * them (hour 3.5 = halfway between hour 3 and hour 4).
+ * Pass an optional reusable `out` buffer to avoid per-frame allocations.
  */
-export function blendHours(grids: Float32Array[], hour: number): Float32Array {
+export function blendHours(
+  grids: Float32Array[],
+  hour: number,
+  out?: Float32Array
+): Float32Array {
   const h0 = Math.max(0, Math.min(grids.length - 1, Math.floor(hour)));
   const h1 = Math.min(grids.length - 1, h0 + 1);
   const t = hour - h0;
   if (t <= 0 || h0 === h1) return grids[h0];
   const a = grids[h0];
   const b = grids[h1];
-  const out = new Float32Array(a.length);
-  for (let i = 0; i < a.length; i++) out[i] = a[i] + (b[i] - a[i]) * t;
-  return out;
+  const target = out && out.length === a.length ? out : new Float32Array(a.length);
+  for (let i = 0; i < a.length; i++) target[i] = a[i] + (b[i] - a[i]) * t;
+  return target;
+}
+
+/** Sample a single point at a fractional hour without allocating full-grid arrays. */
+function sampleFieldAtHour(
+  grids: Float32Array[],
+  hour: number,
+  lat: number,
+  lon: number
+): number {
+  const h0 = Math.max(0, Math.min(grids.length - 1, Math.floor(hour)));
+  const h1 = Math.min(grids.length - 1, h0 + 1);
+  const t = hour - h0;
+  const v0 = sampleGrid(grids[h0], lat, lon);
+  if (t <= 0 || h0 === h1) return v0;
+  const v1 = sampleGrid(grids[h1], lat, lon);
+  if (!(v0 === v0)) return v1;
+  if (!(v1 === v1)) return v0;
+  return v0 + (v1 - v0) * t;
 }
 
 /**
@@ -320,11 +343,15 @@ export interface PointReport {
   snowDepthIn: number;
   freezingRain: boolean;
   iceRisk: number;
+  shortwaveRadiationWm2?: number;
+  soilTempF?: number;
+  modelElevationM?: number;
+  source?: 'local' | 'coarse';
 }
 
 export function pointReport(fc: Forecast, hour: number, lat: number, lon: number): PointReport {
-  const at = (field: ForecastField) => sampleGrid(blendHours(fc[field], hour), lat, lon);
-  const h = Math.round(hour);
+  const at = (field: ForecastField) => sampleFieldAtHour(fc[field], hour, lat, lon);
+  const h = Math.max(0, Math.min(fc.times.length - 1, Math.round(hour)));
   let recent = 0;
   for (let k = Math.max(0, h - 2); k <= h; k++) {
     recent += sampleGrid(fc.precipIn[k], lat, lon) || 0;
@@ -339,6 +366,7 @@ export function pointReport(fc: Forecast, hour: number, lat: number, lon: number
     snowDepthIn: at('snowDepthIn'),
     freezingRain: sampleGrid(fc.freezingRain[h], lat, lon) >= 0.5,
     iceRisk: at('iceRisk'),
+    source: 'coarse',
   };
 }
 

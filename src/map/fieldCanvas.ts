@@ -22,10 +22,18 @@ export class FieldCanvas {
   private front = 0; // which canvas is showing
   private colorTables = new Map<string, Uint8ClampedArray>();
   private lastLayerId = '';
+  // Reusable offscreen buffers avoid GC spikes during 48h timeline playback.
+  private smallCanvas: HTMLCanvasElement;
+  private smallCtx: CanvasRenderingContext2D;
+  private imageData: ImageData | null = null;
+  private gridColBuf = new Float64Array(0);
+  private blendBuf = new Float32Array(GRID_ROWS * GRID_COLS);
 
   constructor(map: L.Map, paneName: string) {
     const pane = map.getPane(paneName)!;
     this.canvases = [makeCanvas(pane), makeCanvas(pane)];
+    this.smallCanvas = document.createElement('canvas');
+    this.smallCtx = this.smallCanvas.getContext('2d')!;
   }
 
   /** Hide immediately while Leaflet animates a zoom (no 300ms trailing ghost). */
@@ -99,18 +107,25 @@ export class FieldCanvas {
   ): HTMLCanvasElement {
     const cols = Math.ceil(view.width / SAMPLE_STEP);
     const rows = Math.ceil(view.height / SAMPLE_STEP);
-    const values = blendHours(fc[layer.field], hour);
+    const values = blendHours(fc[layer.field], hour, this.blendBuf);
     const table = this.colorTable(layer);
 
-    // Grid column for each sample column, grid row for each sample row.
-    const gridCol = new Float64Array(cols);
+    if (this.gridColBuf.length !== cols) {
+      this.gridColBuf = new Float64Array(cols);
+    }
+    const gridCol = this.gridColBuf;
     for (let x = 0; x < cols; x++) {
       const lon = view.lons[Math.min(view.width - 1, x * SAMPLE_STEP)];
       gridCol[x] = (lon - GRID.lonMin) / GRID.dLon;
     }
 
-    const image = new ImageData(cols, rows);
-    const out = image.data;
+    if (!this.imageData || this.imageData.width !== cols || this.imageData.height !== rows) {
+      this.smallCanvas.width = cols;
+      this.smallCanvas.height = rows;
+      this.imageData = this.smallCtx.createImageData(cols, rows);
+    }
+    const out = this.imageData.data;
+    out.fill(0);
     for (let y = 0; y < rows; y++) {
       const lat = view.lats[Math.min(view.height - 1, y * SAMPLE_STEP)];
       const gridRow = (lat - GRID.latMin) / GRID.dLat;
@@ -128,11 +143,8 @@ export class FieldCanvas {
       }
     }
 
-    const small = document.createElement('canvas');
-    small.width = cols;
-    small.height = rows;
-    small.getContext('2d')!.putImageData(image, 0, 0);
-    return small;
+    this.smallCtx.putImageData(this.imageData, 0, 0);
+    return this.smallCanvas;
   }
 
   private colorTable(layer: LayerInfo): Uint8ClampedArray {

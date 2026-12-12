@@ -1,16 +1,17 @@
-// The zoomed-in Ice & Salt Dispatch panel:
-// - Shown when zoomed into a town or viewport area and roads are loaded.
-// - Summarizes area salt totals using the detected state DOT chart and active unit system.
-// - Lists each road by treatment priority with clear physics & salting explanations.
+// The zoomed-in Road Hazards & DOT Salt Dispatch panel:
+// - Adapts cleanly to 'driver' mode (plain-English local road hazards) vs.
+//   'crew' mode (State DOT salt charts, truckload tonnage, CSV dispatch).
+// - Includes an All roads | County-salted toggle so county highway departments
+//   can isolate County Routes & collectors from State DOT highways and residential streets.
 
 import { escapeHtml } from '../map/roadsLayer';
-import { exportDispatchMatrixCsv } from './exportMatrix';
-import { renderRoadBadgeHtml } from './roadBadge';
-import type { AreaSaltSummary, RoadCalculation } from '../map/roadsLayer';
+import type { AreaSaltSummary, AudienceMode, RoadCalculation, RoadScope } from '../map/roadsLayer';
 import { RISK_LEVELS } from '../weather/risk';
 import { ALL_STATES } from '../weather/saltCharts';
 import type { SaltMethod } from '../weather/saltCharts';
 import { getElement } from './dom';
+import { exportDispatchMatrixCsv } from './exportMatrix';
+import { renderRoadBadgeHtml } from './roadBadge';
 import { showToast } from './toast';
 import {
   formatDistanceMi,
@@ -26,24 +27,35 @@ import type { UnitSystem } from './units';
 type RoadFilter = 'all' | 'treat' | 'high' | 'hazard';
 
 const MAX_LIST_ITEMS = 120;
+const TONS_PER_TRUCK = 10; // standard 10-ton municipal tandem salt truck
 
 const panel = getElement('salt-calc', HTMLElement);
 const bodyEl = getElement('salt-calc-body', HTMLDivElement);
 const stateSelect = getElement('salt-state-select', HTMLSelectElement);
 const agencyEl = getElement('salt-agency', HTMLSpanElement);
+const weatherBadgeEl = getElement('salt-weather-badge', HTMLSpanElement);
 const guideSwitchBtn = getElement('salt-guide-btn', HTMLButtonElement);
 const townBtn = getElement('salt-town-btn', HTMLButtonElement);
+const countyBtn = getElement('salt-county-btn', HTMLButtonElement);
 const refreshBtn = getElement('salt-refresh-btn', HTMLButtonElement);
 const toggleBtn = getElement('salt-toggle-btn', HTMLButtonElement);
 const closeBtn = getElement('salt-close-btn', HTMLButtonElement);
 
+const kpiLabel1 = getElement('salt-kpi-label-1', HTMLSpanElement);
 const kpiTotalEl = getElement('salt-kpi-total', HTMLElement);
 const kpiMethodEl = getElement('salt-kpi-method', HTMLSpanElement);
+const kpiLabel2 = getElement('salt-kpi-label-2', HTMLSpanElement);
 const kpiTreatEl = getElement('salt-kpi-treat', HTMLElement);
 const kpiLanesEl = getElement('salt-kpi-lanes', HTMLSpanElement);
+const kpiLabel3 = getElement('salt-kpi-label-3', HTMLSpanElement);
 const kpiRiskEl = getElement('salt-kpi-risk', HTMLElement);
 const kpiMedEl = getElement('salt-kpi-med', HTMLSpanElement);
 
+const scopeAllBtn = getElement('road-scope-all', HTMLButtonElement);
+const scopeCountyBtn = getElement('road-scope-county', HTMLButtonElement);
+const scopeNoteEl = getElement('road-scope-note', HTMLParagraphElement);
+
+const crewControlsEl = getElement('salt-crew-controls', HTMLDivElement);
 const methodHintEl = getElement('salt-method-hint', HTMLParagraphElement);
 const fullTownBtn = getElement('salt-full-town-btn', HTMLButtonElement);
 const exportBtn = getElement('salt-export-btn', HTMLButtonElement);
@@ -57,12 +69,15 @@ let activeFilter: RoadFilter = 'all';
 let lastSummary: AreaSaltSummary | null = null;
 let lastAreaLabel = 'Current view';
 let lastUnits: UnitSystem = 'us';
+let lastAudience: AudienceMode = 'driver';
 
 export interface SaltCalculatorCallbacks {
   onMethodChange: (method: SaltMethod) => void;
   onStateChange: (stateCode: string | null) => void;
+  onScopeChange: (scope: RoadScope) => void;
   onFocusRoad: (roadId: number) => void;
   onFullTown: () => void;
+  onFullCounty: () => void;
   onOpenGuide: () => void;
   onRefresh: () => void;
   onClose: () => void;
@@ -85,6 +100,9 @@ export function setupSaltCalculator(callbacks: SaltCalculatorCallbacks): void {
     callbacks.onStateChange(stateSelect.value || null);
   });
 
+  scopeAllBtn.addEventListener('click', () => callbacks.onScopeChange('all'));
+  scopeCountyBtn.addEventListener('click', () => callbacks.onScopeChange('county'));
+
   const methodButtons = panel.querySelectorAll<HTMLButtonElement>('.salt-method-btn');
   methodButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -99,12 +117,13 @@ export function setupSaltCalculator(callbacks: SaltCalculatorCallbacks): void {
     btn.addEventListener('click', () => {
       activeFilter = btn.dataset.filter as RoadFilter;
       filterButtons.forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
-      if (lastSummary) renderRoadList(lastSummary, lastUnits);
+      if (lastSummary) renderRoadList(lastSummary, lastUnits, lastAudience);
     });
   });
 
   guideSwitchBtn.addEventListener('click', () => callbacks.onOpenGuide());
   townBtn.addEventListener('click', () => callbacks.onFullTown());
+  countyBtn.addEventListener('click', () => callbacks.onFullCounty());
   fullTownBtn.addEventListener('click', () => callbacks.onFullTown());
   refreshBtn.addEventListener('click', () => callbacks.onRefresh());
   exportBtn.addEventListener('click', () => {
@@ -132,68 +151,132 @@ export function setupSaltCalculator(callbacks: SaltCalculatorCallbacks): void {
 }
 
 export interface AreaScopeInfo {
-  mode: 'view' | 'town';
-  townName?: string | null;
+  mode: 'view' | 'town' | 'county';
+  areaName?: string | null;
 }
 
 export function showSaltCalculator(
   summary: AreaSaltSummary,
   stateOverride: string | null,
   scope: AreaScopeInfo = { mode: 'view' },
-  units: UnitSystem = 'us'
+  units: UnitSystem = 'us',
+  audience: AudienceMode = 'driver'
 ): void {
   lastSummary = summary;
   lastUnits = units;
-  lastAreaLabel = scope.mode === 'town' && scope.townName ? scope.townName : 'Current view';
+  lastAudience = audience;
+  lastAreaLabel = scope.areaName || 'Current view';
   panel.hidden = false;
   document.body.classList.add('salt-open');
 
   stateSelect.value = stateOverride ?? summary.procedure.code;
-  const agencyLabel =
-    scope.mode === 'town' && scope.townName
-      ? `${summary.procedure.agency} · ${scope.townName}`
-      : `${summary.procedure.agency} · Viewport`;
-  agencyEl.textContent = agencyLabel;
-  agencyEl.title = agencyLabel;
+  const titleText =
+    audience === 'driver'
+      ? scope.areaName
+        ? `Roads · ${scope.areaName}`
+        : 'Local road conditions'
+      : scope.areaName
+        ? `${summary.procedure.agency} · ${scope.areaName}`
+        : `${summary.procedure.agency} · Viewport`;
+  agencyEl.textContent = titleText;
+  agencyEl.title = titleText;
+
+  weatherBadgeEl.textContent = summary.weatherSource === 'local' ? '3 km model' : 'US grid';
+  weatherBadgeEl.dataset.local = String(summary.weatherSource === 'local');
+  weatherBadgeEl.title =
+    summary.weatherSource === 'local'
+      ? 'High-resolution local forecast with solar radiation & soil temperature'
+      : 'Coarse US forecast grid';
+
   townBtn.hidden = scope.mode === 'town';
-  fullTownBtn.hidden = scope.mode === 'town';
+  countyBtn.hidden = scope.mode === 'county' || audience === 'driver';
+  fullTownBtn.hidden = scope.mode !== 'view';
+  crewControlsEl.hidden = audience === 'driver';
+
+  // All roads vs. County-salted toggle
+  scopeAllBtn.setAttribute('aria-pressed', String(summary.roadScope === 'all'));
+  scopeCountyBtn.setAttribute('aria-pressed', String(summary.roadScope === 'county'));
+  scopeAllBtn.textContent = `All roads (${summary.totalAllRoadsCount})`;
+  scopeCountyBtn.textContent = `County-salted (${summary.countyRoadsCount})`;
+
+  if (summary.roadScope === 'county') {
+    scopeNoteEl.textContent =
+      `Showing County Routes & secondary/tertiary collectors (${summary.excludedByScopeCount} State DOT & local streets hidden).`;
+    scopeNoteEl.hidden = false;
+  } else if (audience === 'crew') {
+    scopeNoteEl.textContent =
+      `Includes all road classes (${summary.countyRoadsCount} county routes/collectors). Switch to County-salted for county-only totals.`;
+    scopeNoteEl.hidden = false;
+  } else {
+    scopeNoteEl.hidden = true;
+  }
 
   const methodButtons = panel.querySelectorAll<HTMLButtonElement>('.salt-method-btn');
   methodButtons.forEach((b) =>
     b.setAttribute('aria-pressed', String(b.dataset.method === summary.method))
   );
 
-  // KPI 1: Salt total
-  if (summary.totalSaltLb > 0) {
-    kpiTotalEl.textContent = formatSaltTotal(summary.totalSaltLb, summary.totalSaltKg, units);
-    kpiMethodEl.textContent = summary.method === 'prewet' ? 'Pre-wet NaCl' : 'Dry rock salt';
-  } else if (summary.blendOnlyCount > 0) {
-    kpiTotalEl.textContent = 'Blends / sand';
-    kpiMethodEl.textContent = 'Below NaCl cutoff';
+  // KPIs adapt cleanly to Driver vs. Crew/County audience
+  if (audience === 'driver') {
+    const overall =
+      summary.counts.high > 0 ? 'High' : summary.counts.medium > 0 ? 'Medium' : 'Low';
+    const riskyCount = summary.counts.high + summary.counts.medium;
+    kpiLabel1.textContent = 'Road risk';
+    kpiTotalEl.textContent = overall;
+    kpiMethodEl.textContent =
+      overall === 'High'
+        ? 'Avoid travel if possible'
+        : overall === 'Medium'
+          ? 'Watch bridges & hills'
+          : 'Mostly passable';
+
+    kpiLabel2.textContent = 'Risky roads';
+    kpiTreatEl.textContent = `${riskyCount} / ${summary.roadsCount}`;
+    kpiLanesEl.textContent = `${summary.counts.high} high · ${summary.counts.medium} med`;
+
+    kpiLabel3.textContent = 'Bridges & hills';
+    kpiRiskEl.textContent = `${summary.hazardCount}`;
+    kpiMedEl.textContent = 'Freeze-first zones';
   } else {
-    kpiTotalEl.textContent = units === 'metric' ? '0 kg' : '0 lb';
-    kpiMethodEl.textContent = 'No salting needed';
+    kpiLabel1.textContent = 'Total salt';
+    if (summary.totalSaltLb > 0) {
+      kpiTotalEl.textContent = formatSaltTotal(summary.totalSaltLb, summary.totalSaltKg, units);
+      const tons = summary.totalSaltLb / 2000;
+      const trucks = Math.max(1, Math.ceil(tons / TONS_PER_TRUCK));
+      kpiMethodEl.textContent =
+        tons >= 1
+          ? `~${trucks} truckload${trucks === 1 ? '' : 's'} (10t)`
+          : summary.method === 'prewet'
+            ? 'Pre-wet NaCl'
+            : 'Dry rock salt';
+    } else if (summary.blendOnlyCount > 0) {
+      kpiTotalEl.textContent = 'Blends / sand';
+      kpiMethodEl.textContent = 'Below NaCl cutoff';
+    } else {
+      kpiTotalEl.textContent = units === 'metric' ? '0 kg' : '0 lb';
+      kpiMethodEl.textContent = 'No salting needed';
+    }
+
+    kpiLabel2.textContent = 'Treat routes';
+    kpiTreatEl.textContent = `${summary.treatRoadCount} / ${summary.roadsCount}`;
+    kpiLanesEl.textContent = formatLaneDistance(summary.totalLaneMiles, summary.totalLaneKm, units);
+
+    kpiLabel3.textContent = 'Priority risk';
+    kpiRiskEl.textContent = `${summary.counts.high} high`;
+    kpiMedEl.textContent = `${summary.counts.medium} med · ${summary.hazardCount} zones`;
   }
 
-  // KPI 2: Treated roads & lane-distance
-  kpiTreatEl.textContent = `${summary.treatRoadCount} / ${summary.roadsCount}`;
-  kpiLanesEl.textContent = formatLaneDistance(summary.totalLaneMiles, summary.totalLaneKm, units);
-
-  // KPI 3: High risk & structural/terrain hazards
-  kpiRiskEl.textContent = `${summary.counts.high} high`;
-  kpiMedEl.textContent = `${summary.counts.medium} med · ${summary.hazardCount} hazards`;
-
-  // Contextual method explanation
+  // Contextual method explanation (Crew mode)
   if (summary.blendOnlyCount > 0) {
     methodHintEl.textContent = `${summary.blendOnlyCount} road(s) are too cold for straight NaCl — ${summary.procedure.agency} advises blends or traction sand.`;
     methodHintEl.dataset.tone = 'warn';
   } else if (summary.method === 'prewet') {
     const cutoff = units === 'metric' ? '-18°C' : '0°F';
-    methodHintEl.textContent = `Pre-wetting cuts bounce & speeds brine melt down to ${cutoff}.`;
+    methodHintEl.textContent = `Single-pass estimate · Pre-wetting cuts scatter & melts down to ${cutoff}.`;
     delete methodHintEl.dataset.tone;
   } else {
     const cutoff = units === 'metric' ? '-9°C' : '15°F';
-    methodHintEl.textContent = `Dry rock salt slows rapidly below ${cutoff}; switch to Pre-wet in severe cold.`;
+    methodHintEl.textContent = `Single-pass estimate · Dry rock salt loses effectiveness below ${cutoff}.`;
     delete methodHintEl.dataset.tone;
   }
 
@@ -206,7 +289,7 @@ export function showSaltCalculator(
   };
   const labelMap: Record<RoadFilter, string> = {
     all: 'All',
-    treat: 'Needs salt',
+    treat: audience === 'driver' ? 'Risky' : 'Needs salt',
     high: 'High risk',
     hazard: 'Bridges & hills',
   };
@@ -220,7 +303,9 @@ export function showSaltCalculator(
   procPriorityEl.textContent = summary.procedure.priorityPolicy;
   procSourceEl.innerHTML = `Source: <a href="${escapeHtml(summary.procedure.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml(summary.procedure.sourceName)}</a>`;
 
-  renderRoadList(summary, units);
+  if (!panel.classList.contains('is-collapsed')) {
+    renderRoadList(summary, units, audience);
+  }
 }
 
 export function hideSaltCalculator(): void {
@@ -233,10 +318,18 @@ export function isSaltCalculatorOpen(): boolean {
   return !panel.hidden;
 }
 
-function renderRoadList(summary: AreaSaltSummary, units: UnitSystem): void {
+function renderRoadList(
+  summary: AreaSaltSummary,
+  units: UnitSystem,
+  audience: AudienceMode
+): void {
   const filtered = summary.items.filter((item) => matchesFilter(item, activeFilter));
   if (filtered.length === 0) {
-    roadListEl.innerHTML = '<li class="salt-calc__empty">No roads match this filter.</li>';
+    const emptyMsg =
+      summary.roadScope === 'county' && summary.roadsCount === 0
+        ? 'No County-salted roads found in this view. Switch to "All roads" or load a County border.'
+        : 'No roads match this filter.';
+    roadListEl.innerHTML = `<li class="salt-calc__empty">${emptyMsg}</li>`;
     return;
   }
 
@@ -244,6 +337,9 @@ function renderRoadList(summary: AreaSaltSummary, units: UnitSystem): void {
   const rows = shown.map((item) => {
     const color = RISK_LEVELS[item.level].color;
     const chips: string[] = [];
+    if (audience === 'crew' && summary.roadScope === 'all' && item.road.jurisdiction === 'county') {
+      chips.push('<span class="hazard-chip hazard-chip--county">County</span>');
+    }
     if (item.road.isBridge) {
       chips.push(
         `<span class="hazard-chip${item.bridgeCooled ? ' hazard-chip--active' : ''}">Bridge</span>`
@@ -257,19 +353,48 @@ function renderRoadList(summary: AreaSaltSummary, units: UnitSystem): void {
     if (item.frostRisk) {
       chips.push('<span class="hazard-chip">Frost</span>');
     }
+    if (item.solarWarmingF >= 2.5) {
+      chips.push(`<span class="hazard-chip">Sun ${escapeHtml(formatTempDelta(item.solarWarmingF, units))}</span>`);
+    } else if (item.groundOffsetF <= -2) {
+      chips.push(`<span class="hazard-chip hazard-chip--active">Cold ground</span>`);
+    }
     if (Math.abs(item.tempDeltaF) >= 1.5) {
-      chips.push(`<span class="hazard-chip">Elev ${escapeHtml(formatTempDelta(item.tempDeltaF, units))}</span>`);
+      chips.push(
+        `<span class="hazard-chip">Elev ${escapeHtml(formatTempDelta(item.tempDeltaF, units))}</span>`
+      );
     }
     const chipsHtml = chips.length ? `<span class="salt-road-btn__chips">${chips.join('')}</span>` : '';
 
-    let rateHtml = '';
-    if (item.salt.status === 'treat') {
-      rateHtml = `
+    let rightHtml = '';
+    if (audience === 'driver') {
+      if (item.level === 'high') {
+        rightHtml = `
+          <strong style="color:var(--high-ink)">Avoid</strong>
+          <span>Likely icy · ${escapeHtml(formatTemp(item.surfaceTempF, units))}</span>
+        `;
+      } else if (item.level === 'medium') {
+        rightHtml = `
+          <strong style="color:var(--medium-ink)">Caution</strong>
+          <span>Slick spots · ${escapeHtml(formatTemp(item.surfaceTempF, units))}</span>
+        `;
+      } else {
+        const why = item.aboveFreezing
+          ? `Above freezing · ${formatTemp(item.surfaceTempF, units)}`
+          : item.dryCold
+            ? `Cold & dry · ${formatTemp(item.surfaceTempF, units)}`
+            : `Low risk · ${formatTemp(item.surfaceTempF, units)}`;
+        rightHtml = `
+          <strong style="color:var(--low-ink)">OK</strong>
+          <span>${escapeHtml(why)}</span>
+        `;
+      }
+    } else if (item.salt.status === 'treat') {
+      rightHtml = `
         <strong>${escapeHtml(formatSaltLoad(item.totalSaltLb, item.totalSaltKg, units))}</strong>
         <span>${escapeHtml(formatSaltRate(item.salt.lbPerLaneMile, item.salt.kgPerLaneKm, units))}</span>
       `;
     } else if (item.salt.status === 'blend_only') {
-      rateHtml = `
+      rightHtml = `
         <strong>Blends/sand</strong>
         <span>Too cold (${escapeHtml(formatTemp(item.surfaceTempF, units))})</span>
       `;
@@ -279,7 +404,7 @@ function renderRoadList(summary: AreaSaltSummary, units: UnitSystem): void {
         : item.dryCold
           ? `Dry pavement · ${formatTemp(item.surfaceTempF, units)}`
           : `Low risk · ${formatTemp(item.surfaceTempF, units)}`;
-      rateHtml = `
+      rightHtml = `
         <strong>No salt</strong>
         <span>${escapeHtml(reasonText)}</span>
       `;
@@ -294,7 +419,7 @@ function renderRoadList(summary: AreaSaltSummary, units: UnitSystem): void {
             <span class="salt-road-btn__meta">${escapeHtml(item.road.type.replace('_', ' '))} · ${item.road.lanes} ln · ${escapeHtml(formatDistanceMi(item.lengthMiles, units))}</span>
             ${chipsHtml}
           </span>
-          <span class="salt-road-btn__rate">${rateHtml}</span>
+          <span class="salt-road-btn__rate">${rightHtml}</span>
         </button>
       </li>
     `;
@@ -310,7 +435,11 @@ function renderRoadList(summary: AreaSaltSummary, units: UnitSystem): void {
 }
 
 function matchesFilter(item: RoadCalculation, filter: RoadFilter): boolean {
-  if (filter === 'treat') return item.salt.status === 'treat' || item.salt.status === 'blend_only';
+  if (filter === 'treat') {
+    return (
+      item.level !== 'low' || item.salt.status === 'treat' || item.salt.status === 'blend_only'
+    );
+  }
   if (filter === 'high') return item.level === 'high';
   if (filter === 'hazard') return item.road.isBridge || item.isSteep;
   return true;

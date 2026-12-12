@@ -10,18 +10,27 @@ export interface BoundingBox {
   east: number;
 }
 
+/** Who typically maintains & salts this road segment in the US. */
+export type RoadJurisdiction = 'state_federal' | 'county' | 'local';
+
 /** One road (an OSM "way") in the simple shape the rest of the site uses. */
 export interface Road {
   id: number; // OSM way id
   name: string; // e.g. 'State Street', 'I-89', or 'Exit 8'
-  ref?: string; // e.g. 'I 89', 'US 2', 'NY 13'
+  ref?: string; // e.g. 'I 89', 'US 2', 'NY 13', 'CR 109'
   junctionRef?: string; // e.g. '8', '14A'
   destination?: string; // e.g. 'Montpelier;Saint Johnsbury'
   destinationRef?: string; // e.g. 'US 2'
   type: string; // the OSM highway tag, e.g. 'residential', 'motorway'
+  jurisdiction: RoadJurisdiction;
   isBridge: boolean;
-  lanes: number; // from OSM if tagged, otherwise a guess (see parseLanes)
+  lanes: number; // from OSM if tagged, otherwise a realistic estimate
   points: [lat: number, lon: number][]; // the road's shape
+}
+
+/** True when a road is typically maintained/salted by a County Highway Dept. */
+export function isCountySalted(road: Road): boolean {
+  return road.jurisdiction === 'county';
 }
 
 type OsmTags = Record<string, string | undefined>;
@@ -59,12 +68,17 @@ const RETRY_DELAY_MS = 1800;
 const SERVER_TIMEOUT_MS = 22000;
 const FULL_AREA_TIMEOUT_MS = 32000;
 
-// Cap default viewport queries to ~15 km x 15 km; complete-area mode allows up to ~38 km x 38 km.
+// Cap default viewport queries to ~15 km x 15 km; town mode allows ~38 km x 38 km;
+// county-salted mode filters out residential streets on Overpass so ~85 km x 85 km counties load cleanly.
 const MAX_LAT_SPAN = 0.14;
 const MAX_LON_SPAN = 0.18;
 export const FULL_AREA_LIMITS = {
   maxLatSpan: 0.35,
   maxLonSpan: 0.45,
+};
+export const COUNTY_AREA_LIMITS = {
+  maxLatSpan: 0.75,
+  maxLonSpan: 0.95,
 };
 
 // Road types we care about: the ones a salt truck would treat.
@@ -81,22 +95,32 @@ const ROAD_TYPES = [
   'living_street',
 ];
 
+const COUNTY_QUERY_TYPES = ['primary', 'secondary', 'tertiary', 'unclassified'];
+
 const cache = new Map<string, Road[]>();
-const STORAGE_PREFIX = 'roads-cache-v3:';
+const STORAGE_PREFIX = 'roads-cache-v4:';
 const STORAGE_MAX_KEYS = 8;
 
-/** Fetch drivable roads inside a bounding box. Use fullArea for complete-area calculations. */
+/** Fetch drivable roads inside a bounding box. Use fullArea or countyOnly for larger borders. */
 export async function fetchRoads(
   box: BoundingBox,
-  options: { fullArea?: boolean } = {}
+  options: { fullArea?: boolean; countyOnly?: boolean } = {}
 ): Promise<{ roads: Road[]; clamped: boolean }> {
   const fullArea = Boolean(options.fullArea);
-  const { box: queryBox, clamped } = clampBox(
-    box,
-    fullArea ? FULL_AREA_LIMITS.maxLatSpan : MAX_LAT_SPAN,
-    fullArea ? FULL_AREA_LIMITS.maxLonSpan : MAX_LON_SPAN
-  );
-  const key = cacheKey(queryBox);
+  const countyOnly = Boolean(options.countyOnly);
+  const maxLat = countyOnly
+    ? COUNTY_AREA_LIMITS.maxLatSpan
+    : fullArea
+      ? FULL_AREA_LIMITS.maxLatSpan
+      : MAX_LAT_SPAN;
+  const maxLon = countyOnly
+    ? COUNTY_AREA_LIMITS.maxLonSpan
+    : fullArea
+      ? FULL_AREA_LIMITS.maxLonSpan
+      : MAX_LON_SPAN;
+
+  const { box: queryBox, clamped } = clampBox(box, maxLat, maxLon);
+  const key = `${countyOnly ? 'county:' : 'all:'}${cacheKey(queryBox)}`;
 
   const memHit = cache.get(key);
   if (memHit) return { roads: memHit, clamped };
@@ -107,14 +131,24 @@ export async function fetchRoads(
     return { roads: diskHit, clamped };
   }
 
-  const typePattern = `^(${ROAD_TYPES.join('|')})(_link)?$`;
   const bbox = `${queryBox.south.toFixed(4)},${queryBox.west.toFixed(4)},${queryBox.north.toFixed(4)},${queryBox.east.toFixed(4)}`;
-  const overpassTimeoutSec = fullArea ? 28 : 18;
-  const httpTimeoutMs = fullArea ? FULL_AREA_TIMEOUT_MS : SERVER_TIMEOUT_MS;
+  const overpassTimeoutSec = fullArea || countyOnly ? 28 : 18;
+  const httpTimeoutMs = fullArea || countyOnly ? FULL_AREA_TIMEOUT_MS : SERVER_TIMEOUT_MS;
 
-  // Fetch drivable ways plus any motorway_junction nodes on them so exit
-  // numbers are available even when the ramp way itself omits junction:ref.
-  const query = `[out:json][timeout:${overpassTimeoutSec}];(way["highway"~"${typePattern}"](${bbox});node(w)["highway"="motorway_junction"];);out geom qt;`;
+  let query: string;
+  if (countyOnly) {
+    // County-wide optimization: skip residential side streets and Interstates on the server
+    // so full-county highway networks stay fast and compact on public Overpass mirrors.
+    const countyPattern = `^(${COUNTY_QUERY_TYPES.join('|')})(_link)?$`;
+    query =
+      `[out:json][timeout:${overpassTimeoutSec}];(` +
+      `way["highway"~"${countyPattern}"](${bbox});` +
+      `way["highway"]["ref"~"^(CR|Co\\\\.?\\\\s*Rd|County|CSAH|CTH|CH)[\\\\s-]",i](${bbox});` +
+      `);out geom qt;`;
+  } else {
+    const typePattern = `^(${ROAD_TYPES.join('|')})(_link)?$`;
+    query = `[out:json][timeout:${overpassTimeoutSec}];(way["highway"~"${typePattern}"](${bbox});node(w)["highway"="motorway_junction"];);out geom qt;`;
+  }
 
   const json = await queryOverpass(query, httpTimeoutMs);
 
@@ -364,11 +398,74 @@ function buildRoads(
       destination,
       destinationRef,
       type: d.type,
+      jurisdiction: classifyJurisdiction(d.tags, d.type, d.ref, name),
       isBridge: Boolean(d.tags.bridge) && d.tags.bridge !== 'no',
       lanes: parseLanes(d.tags, d.type),
       points: d.pts.map((p) => [p.lat, p.lon]),
     };
   });
+}
+
+// Explicit County Route route-ref patterns across US states (CR, Co Rd, CSAH, CTH, CH, etc.)
+const COUNTY_REF_RE = /^(?:CR|Co\.?\s*Rd\.?|County\s+(?:Route|Road|Hwy|Highway)|CSAH|CTH|CH)[\s-]?\w+/i;
+const COUNTY_NAME_RE = /\b(?:county\s+(?:route|road|highway|hwy)|co\.?\s*rd\.?)\b/i;
+// Interstate, US Route, or State Route prefixes (e.g. "I 81", "US 2", "NY 13", "SR 5", "SH 9")
+const STATE_FED_REF_RE = /^(?:I|Interstate|US|SR|SH|State\s+Route|[A-Z]{2})[-\s]\d+[A-Z]?$/i;
+
+/**
+ * Classify whether a road segment is typically salted by State/Federal DOT,
+ * a County Highway Dept, or a local city/town DPW.
+ */
+function classifyJurisdiction(
+  tags: OsmTags,
+  type: string,
+  ref: string | undefined,
+  name: string
+): RoadJurisdiction {
+  const operatorText = `${tags.operator ?? ''} ${tags.owner ?? ''} ${tags.maintainer ?? ''} ${tags.network ?? ''}`;
+  const refs = (ref ?? '')
+    .split(';')
+    .map((r) => r.trim())
+    .filter(Boolean);
+
+  // 1. Explicit County route tags, county operator, or County Route name.
+  if (
+    refs.some((r) => COUNTY_REF_RE.test(r)) ||
+    /\bcounty\b/i.test(operatorText) ||
+    COUNTY_NAME_RE.test(name)
+  ) {
+    return 'county';
+  }
+
+  // 2. Interstates, expressways, US highways, and numbered State Routes -> State DOT.
+  if (
+    type === 'motorway' ||
+    type === 'motorway_link' ||
+    type === 'trunk' ||
+    type === 'trunk_link' ||
+    refs.some((r) => STATE_FED_REF_RE.test(r)) ||
+    /\b(?:dot|state\s+highway|department\s+of\s+transportation|thruway|turnpike)\b/i.test(operatorText)
+  ) {
+    return 'state_federal';
+  }
+
+  // 3. Unnumbered secondary/tertiary collectors & arterials -> County Highway Dept.
+  if (
+    type === 'secondary' ||
+    type === 'secondary_link' ||
+    type === 'tertiary' ||
+    type === 'tertiary_link'
+  ) {
+    return 'county';
+  }
+
+  // 4. Primary highways without an explicit county tag are usually State DOT maintained.
+  if (type === 'primary' || type === 'primary_link') {
+    return 'state_federal';
+  }
+
+  // 5. Residential streets, living streets, and local unclassified roads -> City/Town DPW.
+  return 'local';
 }
 
 function pickBestConnection(
@@ -418,7 +515,13 @@ function buildPlainName(
 function parseLanes(tags: OsmTags, type: string): number {
   const tagged = parseInt(tags.lanes ?? '', 10);
   if (tagged > 0) return tagged;
-  if (tags.oneway === 'yes' || type.endsWith('_link')) return 1;
+  if (type.endsWith('_link')) return 1;
+  // Divided Interstates/expressways mapped as separate one-way ways almost always have >= 2 lanes.
+  if (tags.oneway === 'yes') {
+    if (type === 'motorway' || type === 'trunk') return 2;
+    return 1;
+  }
+  if (type === 'motorway') return 4;
   return 2;
 }
 

@@ -64,9 +64,13 @@ export function adjustTempForElevation(
   return { tempF: gridTempF + deltaF, deltaF };
 }
 
-/** Compute percent grade (slope) between the two ends of a road segment. */
+/**
+ * Compute percent grade (slope) between the two ends of a road segment.
+ * Skips bridges because DEM elevation samples river/gorge beds under the deck
+ * rather than the bridge surface, which causes false steep-grade flags.
+ */
 export function roadGradePercent(road: Road, lookup: ElevationLookup): number {
-  if (road.points.length < 2) return 0;
+  if (road.isBridge || road.points.length < 2) return 0;
   const start = road.points[0];
   const end = road.points[road.points.length - 1];
   const straightMeters = distanceMeters(start[0], start[1], end[0], end[1]);
@@ -123,27 +127,38 @@ export async function fetchRoadElevations(
     for (let i = 0; i < toFetch.length; i += BATCH_SIZE) {
       batches.push(toFetch.slice(i, i + BATCH_SIZE));
     }
-    // Fetch batches sequentially to avoid triggering Open-Meteo 429 rate limits.
-    for (const batch of batches) {
-      try {
-        const lats = batch.map(([, p]) => p.lat).join(',');
-        const lons = batch.map(([, p]) => p.lon).join(',');
-        const res = await fetch(`${ELEVATION_API}?latitude=${lats}&longitude=${lons}`, {
-          signal: AbortSignal.timeout(TIMEOUT_MS),
-        });
-        if (!res.ok) break; // stop on rate-limit/server error instead of retrying
-        const json: { elevation?: number[] } = await res.json();
-        if (!Array.isArray(json.elevation)) continue;
-        batch.forEach(([key], idx) => {
-          const val = json.elevation?.[idx];
-          if (typeof val === 'number' && Number.isFinite(val)) {
-            elevCache.set(key, val);
+    // Fetch batches with bounded concurrency (2 at a time) for faster town loads
+    // without hammering Open-Meteo rate limits.
+    const CONCURRENCY = 2;
+    let stopFetching = false;
+    for (let i = 0; i < batches.length && !stopFetching; i += CONCURRENCY) {
+      const slice = batches.slice(i, i + CONCURRENCY);
+      await Promise.all(
+        slice.map(async (batch) => {
+          if (stopFetching) return;
+          try {
+            const lats = batch.map(([, p]) => p.lat).join(',');
+            const lons = batch.map(([, p]) => p.lon).join(',');
+            const res = await fetch(`${ELEVATION_API}?latitude=${lats}&longitude=${lons}`, {
+              signal: AbortSignal.timeout(TIMEOUT_MS),
+            });
+            if (!res.ok) {
+              stopFetching = true;
+              return;
+            }
+            const json: { elevation?: number[] } = await res.json();
+            if (!Array.isArray(json.elevation)) return;
+            batch.forEach(([key], idx) => {
+              const val = json.elevation?.[idx];
+              if (typeof val === 'number' && Number.isFinite(val)) {
+                elevCache.set(key, val);
+              }
+            });
+          } catch {
+            stopFetching = true;
           }
-        });
-      } catch {
-        // Non-fatal: roads still calculate with air temperature & bridge risk.
-        break;
-      }
+        })
+      );
     }
   }
 

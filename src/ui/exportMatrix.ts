@@ -11,6 +11,7 @@ const HEADERS = [
   'Exit',
   'Destination',
   'Road Class',
+  'Jurisdiction',
   'Risk Level',
   'Bridge',
   'Steep Grade',
@@ -21,7 +22,8 @@ const HEADERS = [
   'Length (km)',
   'Lane-Miles',
   'Lane-Km',
-  'Surface/Air Temp (F)',
+  'Air Temp (F)',
+  'Est Pavement Temp (F)',
   'DOT Agency',
   'State',
   'Treatment Method',
@@ -96,6 +98,13 @@ function toRow(
     csvText(item.road.junctionRef ?? ''),
     csvText(dest),
     csvText(item.road.type),
+    csvText(
+      item.road.jurisdiction === 'county'
+        ? 'County'
+        : item.road.jurisdiction === 'state_federal'
+          ? 'State/Federal'
+          : 'Local'
+    ),
     csvText(RISK_LEVELS[item.level].label),
     item.road.isBridge ? 'Yes' : 'No',
     item.isSteep ? 'Yes' : 'No',
@@ -107,6 +116,7 @@ function toRow(
     item.laneMiles.toFixed(3),
     item.laneKm.toFixed(3),
     item.adjustedTempF.toFixed(1),
+    item.surfaceTempF.toFixed(1),
     csvText(summary.procedure.agency),
     csvText(summary.procedure.code),
     csvText(methodLabel),

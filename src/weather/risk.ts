@@ -3,10 +3,13 @@
 //      even below freezing (no water = no ice).
 //   2. Moisture comes from recent rain/snow, snow on the ground (melt/refreeze),
 //      or high humidity near the dew point (frost / black ice).
-//   3. Bridges cool ~3°F colder than ground-insulated asphalt because cold air
-//      circulates above and below the deck ("bridges freeze first").
-//   4. Steep grades (>= 5% slope) worsen traction once ice or wet slush can form,
-//      but never create ice on warm (> 35°F) or dry roads.
+//   3. Surface pavement temperature accounts for:
+//      - Subsurface ground thermal coupling (soil_temperature_0cm): captures
+//        cold-soaked pavement flash-freezing warm rain, or warm soil delaying ice.
+//      - Solar shortwave radiation warming dark asphalt (reduced when snow-covered).
+//      - Bridges: decoupled from soil heat and cool ~3°F colder from air below deck.
+//   4. Steep grades (>= 5% slope on non-bridge roads) worsen traction once ice
+//      or wet slush can form, but never create ice on warm or dry roads.
 
 export type RiskLevel = 'low' | 'medium' | 'high';
 
@@ -48,6 +51,8 @@ export interface IceInputs {
   recentPrecipIn: number; // rain + melted snow in the last 3 hours
   freezingRain: boolean; // forecast says freezing rain or drizzle
   snowDepthIn: number; // snow already on the ground
+  shortwaveRadiationWm2?: number; // incoming solar radiation (W/m^2)
+  soilTempF?: number; // top-layer soil temperature (0 cm, °F)
   isBridge?: boolean;
   isSteep?: boolean;
 }
@@ -56,11 +61,57 @@ export interface RoadRiskAssessment {
   score: number;
   level: RiskLevel;
   surfaceTempF: number;
+  solarWarmingF: number;
+  groundOffsetF: number;
   moisture: number;
   frostRisk: boolean;
   dryCold: boolean;
   bridgeCooled: boolean;
   steepAmplified: boolean;
+}
+
+/**
+ * Estimate pavement surface temperature from air temp, solar shortwave radiation,
+ * subsurface ground temperature, snow cover albedo, and bridge exposure.
+ */
+export function estimateSurfaceTempF(inputs: {
+  tempF: number;
+  snowDepthIn: number;
+  shortwaveRadiationWm2?: number;
+  soilTempF?: number;
+  isBridge?: boolean;
+}): { surfaceTempF: number; solarWarmingF: number; groundOffsetF: number } {
+  const { tempF, snowDepthIn, shortwaveRadiationWm2, soilTempF, isBridge = false } = inputs;
+  const rad =
+    typeof shortwaveRadiationWm2 === 'number' && Number.isFinite(shortwaveRadiationWm2)
+      ? Math.max(0, shortwaveRadiationWm2)
+      : 0;
+  const hasSoil = typeof soilTempF === 'number' && Number.isFinite(soilTempF);
+
+  if (isBridge) {
+    // Bridges are decoupled from warm/cold soil and cool on both top & underside.
+    const solarWarmingF = snowDepthIn >= 0.5 ? 0 : clamp(rad * 0.004, 0, 2);
+    return {
+      surfaceTempF: tempF - BRIDGE_COOLING_F + solarWarmingF,
+      solarWarmingF,
+      groundOffsetF: 0,
+    };
+  }
+
+  // Ground asphalt conducts heat from roadbed soil beneath it.
+  // Captures cold-soaked pavement flash-freezing 35-38°F rain after a freeze,
+  // and warm autumn ground delaying freezing during a brief cold snap.
+  const groundOffsetF = hasSoil ? clamp((soilTempF - tempF) * 0.35, -6, 5) : 0;
+
+  // Bare dark asphalt warms sharply in direct winter sun; snow cover reflects ~78%.
+  const albedoFactor = snowDepthIn >= 0.5 ? 0.22 : 1.0;
+  const solarWarmingF = rad > 0 ? clamp(rad * 0.022 * albedoFactor, 0, 11) : 0;
+
+  return {
+    surfaceTempF: tempF + groundOffsetF + solarWarmingF,
+    solarWarmingF,
+    groundOffsetF,
+  };
 }
 
 /**
@@ -73,6 +124,8 @@ export function assessRoadRisk({
   recentPrecipIn,
   freezingRain,
   snowDepthIn,
+  shortwaveRadiationWm2,
+  soilTempF,
   isBridge = false,
   isSteep = false,
 }: IceInputs): RoadRiskAssessment {
@@ -81,6 +134,8 @@ export function assessRoadRisk({
       score: NaN,
       level: 'low',
       surfaceTempF: NaN,
+      solarWarmingF: 0,
+      groundOffsetF: 0,
       moisture: 0,
       frostRisk: false,
       dryCold: false,
@@ -89,7 +144,13 @@ export function assessRoadRisk({
     };
   }
 
-  const surfaceTempF = isBridge ? tempF - BRIDGE_COOLING_F : tempF;
+  const { surfaceTempF, solarWarmingF, groundOffsetF } = estimateSurfaceTempF({
+    tempF,
+    snowDepthIn,
+    shortwaveRadiationWm2,
+    soilTempF,
+    isBridge,
+  });
 
   // Moisture sources (0..1): precipitation, snow on ground, or dew-point frost.
   const wetPrecip = clamp(recentPrecipIn / 0.04, 0, 1);
@@ -107,20 +168,24 @@ export function assessRoadRisk({
       score: 0.92,
       level: 'high',
       surfaceTempF,
+      solarWarmingF,
+      groundOffsetF,
       moisture: 1,
       frostRisk: false,
       dryCold: false,
       bridgeCooled: isBridge,
-      steepAmplified: isSteep,
+      steepAmplified: isSteep && !isBridge,
     };
   }
 
-  // Above 35°F surface temp (38°F air temp on bridges), pavement stays unfrozen.
+  // Above 35°F pavement surface temp, roads stay unfrozen.
   if (surfaceTempF > 35) {
     return {
       score: 0,
       level: 'low',
       surfaceTempF,
+      solarWarmingF,
+      groundOffsetF,
       moisture,
       frostRisk: false,
       dryCold: false,
@@ -136,6 +201,8 @@ export function assessRoadRisk({
       score: dryScore,
       level: 'low',
       surfaceTempF,
+      solarWarmingF,
+      groundOffsetF,
       moisture,
       frostRisk: false,
       dryCold: surfaceTempF <= 32,
@@ -144,7 +211,7 @@ export function assessRoadRisk({
     };
   }
 
-  // Cold + moisture: freezing risk ramps from 35°F down to 26°F.
+  // Cold + moisture: freezing risk ramps from 35°F down to 26°F pavement temp.
   const cold = clamp((35 - surfaceTempF) / 9, 0, 1);
   let score = cold * (0.35 + 0.65 * moisture);
 
@@ -163,8 +230,9 @@ export function assessRoadRisk({
     level = raiseLevel(level);
   }
 
-  // Steep grades worsen braking/climbing danger only when icing is active.
-  const steepAmplified = isSteep && (level !== 'low' || (surfaceTempF <= 33 && moisture >= 0.2));
+  // Steep grades worsen braking/climbing danger only on non-bridge roads when icing is active.
+  const steepAmplified =
+    isSteep && !isBridge && (level !== 'low' || (surfaceTempF <= 33 && moisture >= 0.2));
   if (steepAmplified) {
     level = raiseLevel(level);
   }
@@ -173,6 +241,8 @@ export function assessRoadRisk({
     score: clamp(score, 0, 1),
     level,
     surfaceTempF,
+    solarWarmingF,
+    groundOffsetF,
     moisture,
     frostRisk,
     dryCold: false,

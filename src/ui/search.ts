@@ -1,27 +1,122 @@
-// Town search (Open-Meteo's free geocoding API, US only) and "my location".
+// US address, landmark, ZIP code & town search (Photon / OSM primary with
+// Open-Meteo fallback), plus reverse geocoding and browser geolocation.
 
-import { getElement } from './dom';
+import { LOWER_48_BOUNDS, isOnLand } from '../geo/usLand';
 import { escapeHtml } from '../map/roadsLayer';
+import { getElement } from './dom';
 
 export interface Place {
-  name: string; // e.g. "Ithaca, New York"
+  name: string; // Full display name, e.g. "312 College Ave, Ithaca, NY"
+  label?: string; // Primary line for autocomplete, e.g. "312 College Ave"
+  sublabel?: string; // Secondary line, e.g. "Ithaca, NY 14850"
   lat: number;
   lon: number;
 }
 
-interface GeocodeResult {
+export interface SearchBias {
+  lat: number;
+  lon: number;
+}
+
+interface PhotonProperties {
+  name?: string;
+  housenumber?: string;
+  street?: string;
+  locality?: string;
+  district?: string;
+  city?: string;
+  town?: string;
+  village?: string;
+  county?: string;
+  state?: string;
+  postcode?: string;
+  countrycode?: string;
+  osm_key?: string;
+  osm_value?: string;
+  type?: string;
+}
+
+interface PhotonResponse {
+  features?: {
+    geometry?: { coordinates?: [number, number] };
+    properties?: PhotonProperties;
+  }[];
+}
+
+interface OpenMeteoGeocodeResult {
   name: string;
   latitude: number;
   longitude: number;
-  admin1?: string; // state
+  admin1?: string;
 }
+
+const PHOTON_API = 'https://photon.komoot.io/api/';
+const PHOTON_REVERSE = 'https://photon.komoot.io/reverse';
+const OPEN_METEO_GEOCODE = 'https://geocoding-api.open-meteo.com/v1/search';
+
+const US_STATE_ABBR: Record<string, string> = {
+  Alabama: 'AL',
+  Arizona: 'AZ',
+  Arkansas: 'AR',
+  California: 'CA',
+  Colorado: 'CO',
+  Connecticut: 'CT',
+  Delaware: 'DE',
+  'District of Columbia': 'DC',
+  Florida: 'FL',
+  Georgia: 'GA',
+  Idaho: 'ID',
+  Illinois: 'IL',
+  Indiana: 'IN',
+  Iowa: 'IA',
+  Kansas: 'KS',
+  Kentucky: 'KY',
+  Louisiana: 'LA',
+  Maine: 'ME',
+  Maryland: 'MD',
+  Massachusetts: 'MA',
+  Michigan: 'MI',
+  Minnesota: 'MN',
+  Mississippi: 'MS',
+  Missouri: 'MO',
+  Montana: 'MT',
+  Nebraska: 'NE',
+  Nevada: 'NV',
+  'New Hampshire': 'NH',
+  'New Jersey': 'NJ',
+  'New Mexico': 'NM',
+  'New York': 'NY',
+  'North Carolina': 'NC',
+  'North Dakota': 'ND',
+  Ohio: 'OH',
+  Oklahoma: 'OK',
+  Oregon: 'OR',
+  Pennsylvania: 'PA',
+  'Rhode Island': 'RI',
+  'South Carolina': 'SC',
+  'South Dakota': 'SD',
+  Tennessee: 'TN',
+  Texas: 'TX',
+  Utah: 'UT',
+  Vermont: 'VT',
+  Virginia: 'VA',
+  Washington: 'WA',
+  'West Virginia': 'WV',
+  Wisconsin: 'WI',
+  Wyoming: 'WY',
+};
 
 const input = getElement('search-input', HTMLInputElement);
 const list = getElement('search-results', HTMLUListElement);
 const locateBtn = getElement('locate-btn', HTMLButtonElement);
 
-export function setupSearch(onPick: (place: Place) => void, onError: (msg: string) => void): void {
+export function setupSearch(
+  onPick: (place: Place) => void,
+  onError: (msg: string) => void,
+  getBias?: () => SearchBias | null
+): void {
   let results: Place[] = [];
+  let activeIdx = -1;
   let timer = 0;
   let requestId = 0;
 
@@ -29,23 +124,51 @@ export function setupSearch(onPick: (place: Place) => void, onError: (msg: strin
     window.clearTimeout(timer);
     const query = input.value.trim();
     if (query.length < 2) return close();
-    // Wait until typing pauses, so we don't search on every key press.
     timer = window.setTimeout(async () => {
       const id = ++requestId;
       try {
-        const found = await geocode(query);
-        if (id !== requestId) return; // a newer search already started
+        const found = await geocodeUsPlaces(query, getBias?.() ?? undefined);
+        if (id !== requestId) return;
         results = found;
+        activeIdx = -1;
         render();
       } catch {
         onError('Search is not working right now. Try again in a moment.');
       }
-    }, 250);
+    }, 240);
   });
 
   input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && results[0]) pick(results[0]);
-    if (event.key === 'Escape') close();
+    if (event.key === 'Escape') {
+      close();
+      return;
+    }
+    if (list.hidden || results.length === 0) {
+      if (event.key === 'Enter' && input.value.trim().length >= 2) {
+        void (async () => {
+          try {
+            const found = await geocodeUsPlaces(input.value.trim(), getBias?.() ?? undefined);
+            if (found[0]) pick(found[0]);
+          } catch {
+            // Ignore transient error on quick Enter.
+          }
+        })();
+      }
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      activeIdx = (activeIdx + 1) % results.length;
+      highlightActive();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      activeIdx = activeIdx <= 0 ? results.length - 1 : activeIdx - 1;
+      highlightActive();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const target = results[activeIdx >= 0 ? activeIdx : 0];
+      if (target) pick(target);
+    }
   });
 
   list.addEventListener('click', (event) => {
@@ -53,7 +176,6 @@ export function setupSearch(onPick: (place: Place) => void, onError: (msg: strin
     if (item?.dataset.index) pick(results[Number(item.dataset.index)]);
   });
 
-  // Close the list when tapping elsewhere.
   document.addEventListener('pointerdown', (event) => {
     if (!(event.target as HTMLElement).closest('.search')) close();
   });
@@ -62,9 +184,15 @@ export function setupSearch(onPick: (place: Place) => void, onError: (msg: strin
     if (!navigator.geolocation) return onError('Your browser cannot share your location.');
     locateBtn.classList.add('is-busy');
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
+        const { latitude: lat, longitude: lon } = pos.coords;
+        const resolved = await reverseGeocodePlace(lat, lon);
         locateBtn.classList.remove('is-busy');
-        onPick({ name: 'Your location', lat: pos.coords.latitude, lon: pos.coords.longitude });
+        onPick({
+          name: resolved ?? 'Your location',
+          lat,
+          lon,
+        });
       },
       () => {
         locateBtn.classList.remove('is-busy');
@@ -76,41 +204,205 @@ export function setupSearch(onPick: (place: Place) => void, onError: (msg: strin
 
   function render(): void {
     if (results.length === 0) {
-      list.innerHTML = '<li class="search__empty">No US towns found</li>';
+      list.innerHTML = '<li class="search__empty">No US addresses or places found</li>';
     } else {
-      list.innerHTML = results
-        .map((r, i) => `<li role="option" data-index="${i}">${escapeHtml(r.name)}</li>`)
-        .join('');
+      list.innerHTML = results.map((r, i) => renderSuggestionItem(r, i)).join('');
     }
     list.hidden = false;
   }
 
+  function highlightActive(): void {
+    list.querySelectorAll<HTMLLIElement>('li[data-index]').forEach((li) => {
+      const selected = Number(li.dataset.index) === activeIdx;
+      li.classList.toggle('is-active', selected);
+      if (selected) li.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
   function pick(place: Place): void {
     input.value = place.name;
-    input.blur(); // hides the phone keyboard
+    input.blur();
     close();
     onPick(place);
   }
 
   function close(): void {
     list.hidden = true;
+    activeIdx = -1;
   }
 }
 
-async function geocode(query: string): Promise<Place[]> {
+export function renderSuggestionItem(place: Place, index: number): string {
+  const title = escapeHtml(place.label ?? place.name);
+  const sub = place.sublabel ? `<span class="search__sub">${escapeHtml(place.sublabel)}</span>` : '';
+  return `<li role="option" data-index="${index}"><span class="search__main">${title}</span>${sub}</li>`;
+}
+
+/**
+ * Search US street addresses, POIs, landmarks, ZIP codes, and towns.
+ * Uses OSM Photon (with US bounding box + optional proximity bias) and falls
+ * back to Open-Meteo town search if Photon fails or yields no results.
+ */
+export async function geocodeUsPlaces(query: string, bias?: SearchBias): Promise<Place[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return [];
+
+  try {
+    const photonResults = await queryPhoton(trimmed, bias);
+    if (photonResults.length > 0) return photonResults;
+  } catch {
+    // Fall through to Open-Meteo geocoder below.
+  }
+
+  return queryOpenMeteoFallback(trimmed);
+}
+
+/** Resolve a coordinate pair to a readable US street or town name. */
+export async function reverseGeocodePlace(lat: number, lon: number): Promise<string | null> {
+  try {
+    const res = await fetch(`${PHOTON_REVERSE}?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`, {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const json: PhotonResponse = await res.json();
+    const feat = json.features?.[0];
+    if (!feat?.properties) return null;
+    const formatted = formatPhotonPlace(feat.properties, lat, lon);
+    return formatted.name;
+  } catch {
+    return null;
+  }
+}
+
+async function queryPhoton(query: string, bias?: SearchBias): Promise<Place[]> {
   const params = new URLSearchParams({
-    name: query,
+    q: query,
+    limit: '10',
+    lang: 'en',
+    bbox: `${LOWER_48_BOUNDS.west},${LOWER_48_BOUNDS.south},${LOWER_48_BOUNDS.east},${LOWER_48_BOUNDS.north}`,
+  });
+  if (bias && isOnLand(bias.lat, bias.lon)) {
+    params.set('lat', bias.lat.toFixed(4));
+    params.set('lon', bias.lon.toFixed(4));
+    params.set('location_bias_scale', '0.3');
+  }
+
+  const res = await fetch(`${PHOTON_API}?${params}`, { signal: AbortSignal.timeout(5500) });
+  if (!res.ok) throw new Error(`Geocoding returned ${res.status}`);
+  const json: PhotonResponse = await res.json();
+
+  const out: Place[] = [];
+  const seenLabels = new Set<string>();
+
+  for (const feat of json.features ?? []) {
+    const coords = feat.geometry?.coordinates;
+    const props = feat.properties;
+    if (!coords || !props) continue;
+    const [lon, lat] = coords;
+    if (props.countrycode && props.countrycode !== 'US') continue;
+    if (
+      lat < LOWER_48_BOUNDS.south ||
+      lat > LOWER_48_BOUNDS.north ||
+      lon < LOWER_48_BOUNDS.west ||
+      lon > LOWER_48_BOUNDS.east
+    ) {
+      continue;
+    }
+
+    const place = formatPhotonPlace(props, lat, lon);
+    const dedupeKey = `${place.label?.toLowerCase() ?? ''}|${place.sublabel?.toLowerCase() ?? ''}`;
+    if (seenLabels.has(dedupeKey)) continue;
+    // Skip near-duplicate house nodes within ~150 m on the same street
+    const nearDuplicate = out.some(
+      (existing) =>
+        existing.label === place.label &&
+        Math.abs(existing.lat - lat) < 0.0015 &&
+        Math.abs(existing.lon - lon) < 0.0015
+    );
+    if (nearDuplicate) continue;
+
+    seenLabels.add(dedupeKey);
+    out.push(place);
+    if (out.length >= 6) break;
+  }
+
+  return out;
+}
+
+function formatPhotonPlace(p: PhotonProperties, lat: number, lon: number): Place {
+  const stateAbbr = p.state ? (US_STATE_ABBR[p.state] ?? p.state) : '';
+  const city = p.city ?? p.town ?? p.village ?? p.locality ?? p.district ?? '';
+
+  // Primary line: street address ("312 College Ave"), POI name, ZIP, or city name.
+  let label = p.name?.trim() ?? '';
+  if (p.housenumber && p.street) {
+    const streetLine = `${p.housenumber} ${p.street}`;
+    // If name is identical or just the house number, display clean street line;
+    // if name is a POI ("Walmart Supercenter"), keep POI name first.
+    if (!label || label === p.housenumber || label.toLowerCase() === streetLine.toLowerCase()) {
+      label = streetLine;
+    }
+  } else if (!label && p.street) {
+    label = p.street;
+  } else if (!label && city) {
+    label = city;
+  } else if (!label && p.postcode) {
+    label = p.postcode;
+  }
+
+  // Secondary context line: e.g. "Ithaca, NY 14850" or "Fairgrounds Pkwy · Ithaca, NY"
+  const subParts: string[] = [];
+  if (p.name && p.street && !label.includes(p.street) && !(p.housenumber && label === `${p.housenumber} ${p.street}`)) {
+    subParts.push(p.housenumber ? `${p.housenumber} ${p.street}` : p.street);
+  }
+  const cityState = [city && city !== label ? city : '', stateAbbr].filter(Boolean).join(', ');
+  if (cityState) subParts.push(cityState);
+  else if (p.county && p.county !== label) {
+    subParts.push([p.county, stateAbbr].filter(Boolean).join(', '));
+  }
+  if (p.postcode && p.postcode !== label && !cityState.includes(p.postcode)) {
+    if (subParts.length > 0) subParts[subParts.length - 1] += ` ${p.postcode}`;
+    else subParts.push(p.postcode);
+  }
+
+  const sublabel = subParts.join(' · ');
+  const compactRegion = [city && city !== label ? city : '', stateAbbr].filter(Boolean).join(', ');
+  const fullName = compactRegion ? `${label}, ${compactRegion}` : label || `${lat.toFixed(3)}, ${lon.toFixed(3)}`;
+
+  return {
+    name: fullName,
+    label: label || fullName,
+    sublabel: sublabel || undefined,
+    lat,
+    lon,
+  };
+}
+
+async function queryOpenMeteoFallback(query: string): Promise<Place[]> {
+  // Open-Meteo only matches bare city names well, so strip trailing ", ST" if typed.
+  const cityOnly = query.split(',')[0].trim();
+  const params = new URLSearchParams({
+    name: cityOnly || query,
     count: '6',
     language: 'en',
     countryCode: 'US',
     format: 'json',
   });
-  const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params}`);
+  const response = await fetch(`${OPEN_METEO_GEOCODE}?${params}`, {
+    signal: AbortSignal.timeout(5000),
+  });
   if (!response.ok) throw new Error(`Geocoding returned ${response.status}`);
-  const json: { results?: GeocodeResult[] } = await response.json();
-  return (json.results ?? []).map((r) => ({
-    name: r.admin1 ? `${r.name}, ${r.admin1}` : r.name,
-    lat: r.latitude,
-    lon: r.longitude,
-  }));
+  const json: { results?: OpenMeteoGeocodeResult[] } = await response.json();
+  return (json.results ?? [])
+    .filter((r) => isOnLand(r.latitude, r.longitude))
+    .map((r) => {
+      const abbr = r.admin1 ? (US_STATE_ABBR[r.admin1] ?? r.admin1) : '';
+      return {
+        name: abbr ? `${r.name}, ${abbr}` : r.name,
+        label: r.name,
+        sublabel: r.admin1 || undefined,
+        lat: r.latitude,
+        lon: r.longitude,
+      };
+    });
 }

@@ -1,28 +1,44 @@
-// Entry point: builds the map and connects the forecast, map layers,
-// road ice & salt dispatch calculator, NWS alerts, and safety guide.
+// Entry point: builds the map and connects the US forecast, high-resolution
+// local forecasts, road ice & salt dispatch calculator, commute route checker,
+// county/town boundaries, NWS alerts, and safety guide.
 
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import '@fontsource-variable/inter'; // the app's font, bundled (no Google Fonts call)
+import '@fontsource-variable/inter';
 import './style.css';
 
-import { fetchTownBoundary, filterRoadsInBoundary } from './geo/townBoundary';
+import {
+  fetchCountyBoundary,
+  fetchTownBoundary,
+  filterRoadsInBoundary,
+} from './geo/townBoundary';
 import type { TownBoundary } from './geo/townBoundary';
 import { LOWER_48_BOUNDS, isOnLand } from './geo/usLand';
 import { fetchAlerts } from './guidance/alerts';
 import { FieldCanvas } from './map/fieldCanvas';
 import { RoadsLayer } from './map/roadsLayer';
+import type { AudienceMode, RoadScope } from './map/roadsLayer';
 import { SnowCanvas } from './map/snowCanvas';
 import { computeView } from './map/view';
 import type { ViewGeometry } from './map/view';
-import { fetchRoads } from './roads';
+import { FULL_AREA_LIMITS, fetchRoads } from './roads';
 import { setAlertIndicator, setupAlertIndicator } from './ui/alertIndicator';
+import { setupCommutePanel } from './ui/commute';
 import { getElement } from './ui/dom';
 import { hideGuide, isGuideOpen, setupGuide, showGuide } from './ui/guide';
 import { fillIcons } from './ui/icons';
-import { setupThemeToggle } from './ui/theme';
 import { hideInfoCard, isInfoCardOpen, setupInfoCard, showInfoCard } from './ui/infoCard';
 import { renderLegend } from './ui/legend';
+import {
+  clearHomePlace,
+  loadAudienceMode,
+  loadHomePlace,
+  loadRoadScope,
+  saveAudienceMode,
+  saveHomePlace,
+  saveRoadScope,
+} from './ui/mode';
+import type { HomePlace } from './ui/mode';
 import {
   hideSaltCalculator,
   isSaltCalculatorOpen,
@@ -31,6 +47,7 @@ import {
 } from './ui/saltCalculator';
 import { setupSearch } from './ui/search';
 import type { Place } from './ui/search';
+import { setupThemeToggle } from './ui/theme';
 import { Timeline } from './ui/timeline';
 import { hideToast, showToast } from './ui/toast';
 import { formatInches, formatTemp, loadUnits, saveUnits } from './ui/units';
@@ -38,17 +55,25 @@ import type { UnitSystem } from './ui/units';
 import { DEMO_PRESETS, evaluateSpot, findActiveStormTarget } from './weather/demoSpots';
 import { fetchRoadElevations } from './weather/elevation';
 import { loadForecast, pointReport, pointSeries } from './weather/forecast';
-import type { Forecast } from './weather/forecast';
+import type { Forecast, PointReport, PointSeries } from './weather/forecast';
 import { LAYERS } from './weather/layers';
 import type { LayerId } from './weather/layers';
+import {
+  coversPoint,
+  fetchLocalForecast,
+  fetchSpotLocalForecast,
+  localPointSeries,
+  sampleLocalReport,
+} from './weather/localForecast';
+import type { LocalForecast } from './weather/localForecast';
 import type { SaltMethod } from './weather/saltCharts';
 
 const ROAD_ZOOM = 11;
 const TOWN_BORDER_ZOOM = 9;
+const COUNTY_BORDER_ZOOM = 8;
 const STREET_ZOOM = 10;
 const CENTER_GUESS_ZOOM = 8;
 const PLAY_REDRAW_MS = 60;
-const WORKFLOW_HINT_KEY = 'workflow-hint-dismissed-v1';
 
 // ---------- Map ----------
 
@@ -72,6 +97,7 @@ map.attributionControl.setPrefix(false);
 
 fillIcons();
 setupThemeToggle();
+
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
   className: 'basemap',
@@ -87,23 +113,27 @@ map.createPane('snowPane').style.zIndex = '360';
 const field = new FieldCanvas(map, 'fieldPane');
 const snow = new SnowCanvas(map, 'snowPane');
 const roads = new RoadsLayer(map);
-let townOutline: L.Polygon | null = null;
+let areaOutline: L.Polygon | null = null;
 
 // ---------- State ----------
 
 const state = {
   forecast: null as Forecast | null,
+  localForecast: null as LocalForecast | null,
   layer: 'ice' as LayerId,
   hour: 0,
   view: null as ViewGeometry | null,
   picked: null as { name: string; latlng: L.LatLng } | null,
+  home: loadHomePlace() as HomePlace | null,
   lastDraw: 0,
   drawQueued: false,
   saltMethod: 'prewet' as SaltMethod,
   stateOverride: null as string | null,
   loadingRoads: false,
-  areaMode: 'view' as 'view' | 'town',
-  townBoundary: null as TownBoundary | null,
+  areaMode: 'view' as 'view' | 'town' | 'county',
+  boundary: null as TownBoundary | null,
+  roadScope: loadRoadScope() as RoadScope,
+  audience: loadAudienceMode() as AudienceMode,
   units: loadUnits() as UnitSystem,
 };
 
@@ -111,6 +141,48 @@ const pickMarker = L.marker([0, 0], {
   icon: L.divIcon({ className: 'pick-marker', html: '<span></span>', iconSize: [22, 22] }),
   interactive: false,
   keyboard: false,
+});
+
+// ---------- Commute Route Checker ----------
+
+const commuteBtn = getElement('commute-btn', HTMLButtonElement);
+const commute = setupCommutePanel(
+  map,
+  () => {
+    const c = map.getCenter();
+    return {
+      forecast: state.forecast,
+      hour: state.hour,
+      units: state.units,
+      home: state.home,
+      picked: state.picked
+        ? { name: state.picked.name, lat: state.picked.latlng.lat, lon: state.picked.latlng.lng }
+        : null,
+      center: { lat: c.lat, lon: c.lng },
+    };
+  },
+  (msg) => showToast(msg, { kind: 'error', durationMs: 5000 }),
+  (msg, loading) =>
+    showToast(msg, loading ? { kind: 'loading' } : { durationMs: 4000 })
+);
+
+commuteBtn.addEventListener('click', () => {
+  if (commute.isOpen()) {
+    commute.close();
+  } else {
+    hideInfoCard();
+    if (window.innerWidth < 760) {
+      hideGuide();
+      hideSaltCalculator();
+      updateRoadsButton();
+    }
+    const prefill = state.picked
+      ? { name: state.picked.name, lat: state.picked.latlng.lat, lon: state.picked.latlng.lng }
+      : state.home
+        ? { name: state.home.name, lat: state.home.lat, lon: state.home.lon }
+        : null;
+    commute.open(prefill);
+  }
 });
 
 // ---------- Drawing ----------
@@ -145,16 +217,21 @@ function redrawTime(): void {
       method: state.saltMethod,
       stateOverride: state.stateOverride,
       units: state.units,
+      roadScope: state.roadScope,
+      audience: state.audience,
+      localForecast: state.localForecast,
     });
     if (isSaltCalculatorOpen()) {
       showSaltCalculator(
         summary,
         state.stateOverride,
-        { mode: state.areaMode, townName: state.townBoundary?.name },
-        state.units
+        { mode: state.areaMode, areaName: state.boundary?.name },
+        state.units,
+        state.audience
       );
     }
   }
+  commute.refresh(state.forecast, state.hour, state.units);
   refreshInfoCard();
 }
 
@@ -188,6 +265,39 @@ renderLegend(LAYERS[state.layer], state.units);
 const snowToggle = getElement('snow-toggle', HTMLInputElement);
 snowToggle.addEventListener('change', () => snow.setEnabled(snowToggle.checked));
 
+// ---------- Audience Mode (Driver vs. Crew / County) ----------
+
+const modeDriverBtn = getElement('mode-driver', HTMLButtonElement);
+const modeCrewBtn = getElement('mode-crew', HTMLButtonElement);
+const brandSubEl = getElement('brand-sub', HTMLSpanElement);
+const layerDepthLabel = getElement('layer-depth-label', HTMLSpanElement);
+const precipToggleLabel = getElement('precip-toggle-label', HTMLSpanElement);
+const townBtnLabel = getElement('town-btn-label', HTMLSpanElement);
+
+function applyAudienceMode(mode: AudienceMode): void {
+  state.audience = mode;
+  saveAudienceMode(mode);
+  document.body.dataset.mode = mode;
+  modeDriverBtn.setAttribute('aria-pressed', String(mode === 'driver'));
+  modeCrewBtn.setAttribute('aria-pressed', String(mode === 'crew'));
+
+  brandSubEl.textContent =
+    mode === 'driver' ? 'Driver Ice & Storm Guide' : 'County & Town DOT Dispatch';
+  layerDepthLabel.textContent = mode === 'driver' ? 'Snowpack' : 'On ground';
+  precipToggleLabel.textContent = mode === 'driver' ? 'Snow/Rain' : 'Precip';
+  townBtnLabel.textContent = mode === 'driver' ? 'Check local roads' : 'Full town';
+
+  roads.setAudience(mode);
+  updateRoadsButton();
+  if (roads.count > 0 && isSaltCalculatorOpen()) {
+    recalculateRoads();
+  }
+  if (isInfoCardOpen()) refreshInfoCard();
+}
+
+modeDriverBtn.addEventListener('click', () => applyAudienceMode('driver'));
+modeCrewBtn.addEventListener('click', () => applyAudienceMode('crew'));
+
 // ---------- Units toggle ----------
 
 const unitUsBtn = getElement('unit-us', HTMLButtonElement);
@@ -201,14 +311,16 @@ function applyUnits(units: UnitSystem): void {
   renderLegend(LAYERS[state.layer], units);
   roads.setUnits(units);
   if (roads.count > 0) recalculateRoads();
+  if (state.forecast) commute.refresh(state.forecast, state.hour, units);
   if (isInfoCardOpen()) refreshInfoCard();
   if (isGuideOpen() && state.forecast && state.picked) {
+    const { lat, lng } = state.picked.latlng;
     showGuide(
       state.picked.name,
-      state.picked.latlng.lat,
-      state.picked.latlng.lng,
-      pointSeries(state.forecast, state.picked.latlng.lat, state.picked.latlng.lng),
-      state.forecast.fetchedAt,
+      lat,
+      lng,
+      activePointSeries(state.forecast, lat, lng),
+      state.localForecast?.fetchedAt ?? state.forecast.fetchedAt,
       units
     );
   }
@@ -220,9 +332,24 @@ unitMetricBtn.addEventListener('click', () => applyUnits('metric'));
 unitUsBtn.setAttribute('aria-pressed', String(state.units === 'us'));
 unitMetricBtn.setAttribute('aria-pressed', String(state.units === 'metric'));
 
-// ---------- Spot details & NWS alerts ----------
+// ---------- Spot details, High-Res Local Forecast & NWS alerts ----------
 
 let alertCheck = 0;
+let spotLocalReq = 0;
+
+function activePointReport(fc: Forecast, hour: number, lat: number, lon: number): PointReport {
+  if (state.localForecast && coversPoint(state.localForecast, lat, lon)) {
+    return sampleLocalReport(state.localForecast, hour, lat, lon);
+  }
+  return pointReport(fc, hour, lat, lon);
+}
+
+function activePointSeries(fc: Forecast, lat: number, lon: number): PointSeries {
+  if (state.localForecast && coversPoint(state.localForecast, lat, lon)) {
+    return localPointSeries(state.localForecast, lat, lon);
+  }
+  return pointSeries(fc, lat, lon);
+}
 
 map.on('click', (event: L.LeafletMouseEvent) => {
   pickPoint(formatLatLon(event.latlng), event.latlng);
@@ -233,31 +360,70 @@ function pickPoint(name: string, latlng: L.LatLng): void {
     showToast('This planner covers land in the lower 48 US states.', { durationMs: 3500 });
     return;
   }
+  commute.close();
   state.picked = { name, latlng };
   pickMarker.setLatLng(latlng).addTo(map);
+
+  // Immediately render with whatever forecast we have, then upgrade asynchronously to 3 km local weather.
   if (isGuideOpen() && state.forecast) {
     showGuide(
       name,
       latlng.lat,
       latlng.lng,
-      pointSeries(state.forecast, latlng.lat, latlng.lng),
-      state.forecast.fetchedAt,
+      activePointSeries(state.forecast, latlng.lat, latlng.lng),
+      state.localForecast?.fetchedAt ?? state.forecast.fetchedAt,
       state.units
     );
   } else {
     refreshInfoCard();
     void checkAlerts(latlng);
   }
+
+  void upgradeSpotLocalForecast(latlng.lat, latlng.lng);
+}
+
+async function upgradeSpotLocalForecast(lat: number, lon: number): Promise<void> {
+  if (state.localForecast && coversPoint(state.localForecast, lat, lon)) return;
+  const reqId = ++spotLocalReq;
+  const local = await fetchSpotLocalForecast(lat, lon);
+  if (!local || reqId !== spotLocalReq) return;
+  state.localForecast = local;
+  if (isInfoCardOpen()) refreshInfoCard();
+  if (isGuideOpen() && state.forecast && state.picked) {
+    const p = state.picked;
+    showGuide(
+      p.name,
+      p.latlng.lat,
+      p.latlng.lng,
+      activePointSeries(state.forecast, p.latlng.lat, p.latlng.lng),
+      local.fetchedAt,
+      state.units
+    );
+  }
+}
+
+function isPickedHome(): boolean {
+  if (!state.home || !state.picked) return false;
+  return (
+    Math.abs(state.home.lat - state.picked.latlng.lat) < 0.02 &&
+    Math.abs(state.home.lon - state.picked.latlng.lng) < 0.02
+  );
 }
 
 function refreshInfoCard(): void {
   const fc = state.forecast;
   const picked = state.picked;
-  if (!fc || !picked || isGuideOpen()) return;
-  const report = pointReport(fc, state.hour, picked.latlng.lat, picked.latlng.lng);
+  if (!fc || !picked || isGuideOpen() || commute.isOpen()) return;
+  const { lat, lng } = picked.latlng;
+  const report = activePointReport(fc, state.hour, lat, lng);
   if (report.tempF !== report.tempF) return;
+  const series = activePointSeries(fc, lat, lng);
   const when = fc.times[Math.round(state.hour)];
-  showInfoCard(picked.name, report, when, state.hour, state.units);
+  showInfoCard(picked.name, report, series, when, state.hour, {
+    units: state.units,
+    audience: state.audience,
+    isHome: isPickedHome(),
+  });
 }
 
 async function checkAlerts(latlng: L.LatLng): Promise<void> {
@@ -271,19 +437,41 @@ async function checkAlerts(latlng: L.LatLng): Promise<void> {
   }
 }
 
-setupInfoCard(
-  () => {
+setupInfoCard({
+  onClose: () => {
     hideInfoCard();
     pickMarker.remove();
     state.picked = null;
     setAlertIndicator(null);
   },
-  () => {
+  onSeeRoads: () => {
     if (!state.picked) return;
     void loadFullTown(state.picked.latlng.lat, state.picked.latlng.lng);
   },
-  () => openGuide()
-);
+  onSeeCounty: () => {
+    if (!state.picked) return;
+    void loadFullCounty(state.picked.latlng.lat, state.picked.latlng.lng);
+  },
+  onOpenGuide: () => openGuide(),
+  onToggleHome: () => {
+    if (!state.picked) return;
+    if (isPickedHome()) {
+      clearHomePlace();
+      state.home = null;
+      showToast('Removed saved home town.', { durationMs: 2500 });
+    } else {
+      state.home = {
+        name: state.picked.name,
+        lat: state.picked.latlng.lat,
+        lon: state.picked.latlng.lng,
+        zoom: Math.max(11, Math.min(13, map.getZoom())),
+      };
+      saveHomePlace(state.home);
+      showToast(`Saved ${state.home.name} as your home town.`, { durationMs: 3000 });
+    }
+    refreshInfoCard();
+  },
+});
 
 // ---------- Safety & NWS Alerts Guide ----------
 
@@ -291,7 +479,7 @@ setupAlertIndicator(() => openGuide());
 setupGuide(
   () => {
     hideGuide();
-    if (state.picked && !isSaltCalculatorOpen()) refreshInfoCard();
+    if (state.picked && !isSaltCalculatorOpen() && !commute.isOpen()) refreshInfoCard();
   },
   (alerts) => setAlertIndicator(alerts)
 );
@@ -307,10 +495,13 @@ function openGuide(): void {
     return;
   }
   let place = state.picked;
-  if (!place && state.townBoundary) {
-    const b = state.townBoundary.bounds;
+  if (!place && state.boundary) {
+    const b = state.boundary.bounds;
     const center = L.latLng((b.south + b.north) / 2, (b.west + b.east) / 2);
-    place = { name: state.townBoundary.name, latlng: center };
+    place = { name: state.boundary.name, latlng: center };
+  }
+  if (!place && state.home) {
+    place = { name: state.home.name, latlng: L.latLng(state.home.lat, state.home.lon) };
   }
   if (!place) {
     const center = map.getCenter();
@@ -331,7 +522,14 @@ function openGuide(): void {
     updateRoadsButton();
   }
   const { lat, lng } = place.latlng;
-  showGuide(place.name, lat, lng, pointSeries(fc, lat, lng), fc.fetchedAt, state.units);
+  showGuide(
+    place.name,
+    lat,
+    lng,
+    activePointSeries(fc, lat, lng),
+    state.localForecast?.fetchedAt ?? fc.fetchedAt,
+    state.units
+  );
 }
 
 function formatLatLon(latlng: L.LatLng): string {
@@ -345,22 +543,36 @@ function formatLatLon(latlng: L.LatLng): string {
 setupSearch(
   (place: Place) => {
     const latlng = L.latLng(place.lat, place.lon);
-    map.flyTo(latlng, 11, { duration: 1.6 });
+    const zoom = place.sublabel ? 14 : 11.5;
+    map.flyTo(latlng, zoom, { duration: 1.5 });
     map.once('moveend', () => pickPoint(place.name, latlng));
   },
-  (message) => showToast(message, { kind: 'error', durationMs: 4000 })
+  (message) => showToast(message, { kind: 'error', durationMs: 4000 }),
+  () => {
+    const c = map.getCenter();
+    return { lat: c.lat, lon: c.lng };
+  }
 );
 
-// ---------- Quick Jump (Active Storm & Case-Study Towns) ----------
+// ---------- Quick Jump (Home Town, Active Storm & Case-Study Towns) ----------
 
 const demoBtn = getElement('demo-btn', HTMLButtonElement);
 const demoMenu = getElement('demo-menu', HTMLDivElement);
+const demoHomeBtn = getElement('demo-home-btn', HTMLButtonElement);
+const demoHomeSub = getElement('demo-home-sub', HTMLSpanElement);
 const demoStormBtn = getElement('demo-storm-btn', HTMLButtonElement);
 const demoStormSub = getElement('demo-storm-sub', HTMLSpanElement);
 const demoPresetsEl = getElement('demo-presets', HTMLDivElement);
 
 function renderDemoMenu(): void {
   const fc = state.forecast;
+  if (state.home) {
+    demoHomeBtn.hidden = false;
+    demoHomeSub.textContent = state.home.name;
+  } else {
+    demoHomeBtn.hidden = true;
+  }
+
   if (fc) {
     const storm = findActiveStormTarget(fc, state.hour);
     const tempStr = formatTemp(storm.tempF, state.units);
@@ -439,6 +651,12 @@ demoBtn.addEventListener('click', () => {
   }
 });
 
+demoHomeBtn.addEventListener('click', () => {
+  closeDemoMenu();
+  if (!state.home) return;
+  jumpToPlace(state.home.name, state.home.lat, state.home.lon, state.home.zoom);
+});
+
 demoStormBtn.addEventListener('click', () => {
   closeDemoMenu();
   if (!state.forecast) {
@@ -455,21 +673,26 @@ document.addEventListener('pointerdown', (event) => {
   }
 });
 
-// ---------- Roads & Salt Calculator ----------
+// ---------- Roads, County Borders & Salt Calculator ----------
 
 const areaActions = getElement('area-actions', HTMLDivElement);
 const roadsBtn = getElement('roads-btn', HTMLButtonElement);
 const roadsBtnLabel = roadsBtn.querySelector('span');
 const townBtn = getElement('town-btn', HTMLButtonElement);
+const countyBtn = getElement('county-btn', HTMLButtonElement);
 
 roadsBtn.addEventListener('click', () => {
-  clearTownBoundary();
+  clearAreaBoundary();
   state.areaMode = 'view';
   void loadViewRoads();
 });
 townBtn.addEventListener('click', () => {
   const pos = state.picked?.latlng ?? map.getCenter();
   void loadFullTown(pos.lat, pos.lng);
+});
+countyBtn.addEventListener('click', () => {
+  const pos = state.picked?.latlng ?? map.getCenter();
+  void loadFullCounty(pos.lat, pos.lng);
 });
 
 setupSaltCalculator({
@@ -481,15 +704,27 @@ setupSaltCalculator({
     state.stateOverride = code;
     recalculateRoads();
   },
+  onScopeChange: (scope) => {
+    state.roadScope = scope;
+    saveRoadScope(scope);
+    recalculateRoads();
+  },
   onFocusRoad: (roadId) => roads.focusRoad(roadId, isSaltCalculatorOpen()),
   onFullTown: () => {
     const pos = state.picked?.latlng ?? map.getCenter();
     void loadFullTown(pos.lat, pos.lng);
   },
+  onFullCounty: () => {
+    const pos = state.picked?.latlng ?? map.getCenter();
+    void loadFullCounty(pos.lat, pos.lng);
+  },
   onOpenGuide: () => openGuide(),
   onRefresh: () => {
-    if (state.areaMode === 'town' && state.townBoundary) {
-      const b = state.townBoundary.bounds;
+    if (state.areaMode === 'county' && state.boundary) {
+      const b = state.boundary.bounds;
+      void loadFullCounty((b.south + b.north) / 2, (b.west + b.east) / 2);
+    } else if (state.areaMode === 'town' && state.boundary) {
+      const b = state.boundary.bounds;
       void loadFullTown((b.south + b.north) / 2, (b.west + b.east) / 2);
     } else {
       void loadViewRoads();
@@ -500,20 +735,21 @@ setupSaltCalculator({
   },
 });
 
-function clearTownBoundary(): void {
-  townOutline?.remove();
-  townOutline = null;
-  state.townBoundary = null;
+function clearAreaBoundary(): void {
+  areaOutline?.remove();
+  areaOutline = null;
+  state.boundary = null;
 }
 
-function setTownBoundaryOutline(boundary: TownBoundary): void {
-  clearTownBoundary();
-  state.townBoundary = boundary;
-  townOutline = L.polygon(boundary.latLngRings, {
-    color: '#38bdf8',
+function setAreaBoundaryOutline(boundary: TownBoundary): void {
+  clearAreaBoundary();
+  state.boundary = boundary;
+  const color = boundary.kind === 'county' ? '#f59e0b' : '#38bdf8';
+  areaOutline = L.polygon(boundary.latLngRings, {
+    color,
     weight: 2,
     dashArray: '6 4',
-    fillColor: '#38bdf8',
+    fillColor: color,
     fillOpacity: 0.05,
     interactive: false,
   }).addTo(map);
@@ -525,32 +761,50 @@ function recalculateRoads(): void {
     method: state.saltMethod,
     stateOverride: state.stateOverride,
     units: state.units,
+    roadScope: state.roadScope,
+    audience: state.audience,
+    localForecast: state.localForecast,
   });
   showSaltCalculator(
     summary,
     state.stateOverride,
-    { mode: state.areaMode, townName: state.townBoundary?.name },
-    state.units
+    { mode: state.areaMode, areaName: state.boundary?.name },
+    state.units,
+    state.audience
   );
 }
 
 function updateRoadsButton(): void {
   const zoom = map.getZoom();
-  const minKeepZoom = state.areaMode === 'town' ? TOWN_BORDER_ZOOM - 1 : ROAD_ZOOM - 1;
+  const minKeepZoom =
+    state.areaMode === 'county'
+      ? COUNTY_BORDER_ZOOM - 1
+      : state.areaMode === 'town'
+        ? TOWN_BORDER_ZOOM - 1
+        : ROAD_ZOOM - 1;
   if (zoom < minKeepZoom && (roads.count > 0 || isSaltCalculatorOpen())) {
     roads.clear();
-    clearTownBoundary();
+    clearAreaBoundary();
     state.areaMode = 'view';
     hideSaltCalculator();
   }
   const canShowActions = Boolean(state.forecast) && !state.loadingRoads && !isSaltCalculatorOpen();
   const showViewBtn = canShowActions && zoom >= ROAD_ZOOM;
   const showTownBtn = canShowActions && zoom >= TOWN_BORDER_ZOOM;
+  const showCountyBtn =
+    canShowActions && state.audience === 'crew' && zoom >= COUNTY_BORDER_ZOOM;
+
   roadsBtn.hidden = !showViewBtn;
   townBtn.hidden = !showTownBtn;
-  areaActions.hidden = !showViewBtn && !showTownBtn;
+  countyBtn.hidden = !showCountyBtn;
+  areaActions.hidden = !showViewBtn && !showTownBtn && !showCountyBtn;
   if (roadsBtnLabel) {
-    roadsBtnLabel.textContent = roads.count > 0 ? 'Show salt calculator' : 'Roads in view';
+    roadsBtnLabel.textContent =
+      roads.count > 0
+        ? state.audience === 'driver'
+          ? 'Show road panel'
+          : 'Show salt calculator'
+        : 'Roads in view';
   }
   if (zoom >= ROAD_ZOOM && isInfoCardOpen()) refreshInfoCard();
 }
@@ -559,35 +813,49 @@ async function loadViewRoads(): Promise<void> {
   const fc = state.forecast;
   if (!fc || state.loadingRoads) return;
   if (map.getZoom() < ROAD_ZOOM) {
-    showToast('Zoom in closer or click "Calculate full town" to use town borders.', { durationMs: 3500 });
+    showToast('Zoom in closer or click "Check local roads" to calculate by town borders.', {
+      durationMs: 3500,
+    });
     return;
   }
   const b = map.getBounds();
+  const box = {
+    south: b.getSouth(),
+    west: b.getWest(),
+    north: b.getNorth(),
+    east: b.getEast(),
+  };
   const center = map.getCenter();
   state.loadingRoads = true;
   areaActions.hidden = true;
-  showToast('Loading roads & elevation…', { kind: 'loading' });
+  showToast('Loading roads, elevation & local 3 km weather…', { kind: 'loading' });
   try {
-    const { roads: found, clamped } = await fetchRoads({
-      south: b.getSouth(),
-      west: b.getWest(),
-      north: b.getNorth(),
-      east: b.getEast(),
-    });
+    const [{ roads: found, clamped }, localFc] = await Promise.all([
+      fetchRoads(box),
+      fetchLocalForecast(box),
+    ]);
+    if (localFc) state.localForecast = localFc;
     const elevations = await fetchRoadElevations(found, center.lat, center.lng);
+
     hideInfoCard();
-    if (window.innerWidth < 760) hideGuide();
-    dismissWorkflowHint();
+    if (window.innerWidth < 760) {
+      hideGuide();
+      commute.close();
+    }
 
     const summary = roads.show(found, fc, state.hour, elevations, {
       method: state.saltMethod,
       stateOverride: state.stateOverride,
       units: state.units,
+      roadScope: state.roadScope,
+      audience: state.audience,
+      localForecast: state.localForecast,
     });
-    showSaltCalculator(summary, state.stateOverride, { mode: 'view' }, state.units);
+    showSaltCalculator(summary, state.stateOverride, { mode: 'view' }, state.units, state.audience);
     const scopeNote = clamped ? ' (viewport capped)' : '';
+    const modelNote = summary.weatherSource === 'local' ? ' · 3 km model' : '';
     showToast(
-      `${summary.roadsCount} roads · ${summary.counts.high} high risk · ${summary.counts.medium} medium${scopeNote}`,
+      `${summary.roadsCount} roads · ${summary.counts.high} high risk · ${summary.counts.medium} medium${modelNote}${scopeNote}`,
       { durationMs: 4500 }
     );
   } catch (err) {
@@ -612,7 +880,7 @@ async function loadFullTown(lat: number, lon: number): Promise<void> {
     const boundary = await fetchTownBoundary(lat, lon);
     if (!boundary) {
       state.loadingRoads = false;
-      clearTownBoundary();
+      clearAreaBoundary();
       state.areaMode = 'view';
       showToast('No municipal border found here — loading roads in view.', { durationMs: 3500 });
       if (map.getZoom() < ROAD_ZOOM) {
@@ -625,7 +893,7 @@ async function loadFullTown(lat: number, lon: number): Promise<void> {
     }
 
     state.areaMode = 'town';
-    setTownBoundaryOutline(boundary);
+    setAreaBoundaryOutline(boundary);
     const cLat = (boundary.bounds.south + boundary.bounds.north) / 2;
     const cLon = (boundary.bounds.west + boundary.bounds.east) / 2;
     const centerPt = L.latLng(cLat, cLon);
@@ -642,28 +910,38 @@ async function loadFullTown(lat: number, lon: number): Promise<void> {
       { paddingTopLeft: [24, 78], paddingBottomRight: [rightPad, bottomPad], maxZoom: 14 }
     );
 
-    showToast(`Loading roads & terrain in ${boundary.name}…`, { kind: 'loading' });
-    const { roads: allInBox, clamped } = await fetchRoads(boundary.bounds, { fullArea: true });
+    showToast(`Loading roads & local 3 km weather in ${boundary.name}…`, { kind: 'loading' });
+    const [{ roads: allInBox, clamped }, localFc] = await Promise.all([
+      fetchRoads(boundary.bounds, { fullArea: true }),
+      fetchLocalForecast(boundary.bounds),
+    ]);
+    if (localFc) state.localForecast = localFc;
     const inTown = filterRoadsInBoundary(allInBox, boundary);
     const townRoads = inTown.length > 0 ? inTown : allInBox;
     const elevations = await fetchRoadElevations(townRoads, cLat, cLon);
 
     hideInfoCard();
-    if (window.innerWidth < 760) hideGuide();
-    dismissWorkflowHint();
+    if (window.innerWidth < 760) {
+      hideGuide();
+      commute.close();
+    }
 
     const summary = roads.show(townRoads, fc, state.hour, elevations, {
       method: state.saltMethod,
       stateOverride: state.stateOverride,
       units: state.units,
+      roadScope: state.roadScope,
+      audience: state.audience,
+      localForecast: state.localForecast,
     });
     showSaltCalculator(
       summary,
       state.stateOverride,
-      { mode: 'town', townName: boundary.name },
-      state.units
+      { mode: 'town', areaName: boundary.name },
+      state.units,
+      state.audience
     );
-    const scopeNote = clamped ? ' (area capped to limit)' : '';
+    const scopeNote = clamped ? ' (area capped)' : '';
     showToast(
       `${boundary.name}: ${summary.roadsCount} roads · ${summary.counts.high} high · ${summary.counts.medium} medium${scopeNote}`,
       { durationMs: 4500 }
@@ -680,27 +958,102 @@ async function loadFullTown(lat: number, lon: number): Promise<void> {
   }
 }
 
-// ---------- Workflow Hint & "How the Model Works" Modal ----------
+async function loadFullCounty(lat: number, lon: number): Promise<void> {
+  const fc = state.forecast;
+  if (!fc || state.loadingRoads) return;
+  state.loadingRoads = true;
+  areaActions.hidden = true;
+  showToast('Finding official US County borders…', { kind: 'loading' });
+  try {
+    const boundary = await fetchCountyBoundary(lat, lon);
+    if (!boundary) {
+      showToast('Could not find county borders here. Try town borders instead.', {
+        kind: 'error',
+        durationMs: 4000,
+      });
+      return;
+    }
 
-const workflowHint = getElement('workflow-hint', HTMLDivElement);
+    state.areaMode = 'county';
+    // Default to County-salted filter when loading an official county border.
+    state.roadScope = 'county';
+    saveRoadScope('county');
+    setAreaBoundaryOutline(boundary);
+
+    const cLat = (boundary.bounds.south + boundary.bounds.north) / 2;
+    const cLon = (boundary.bounds.west + boundary.bounds.east) / 2;
+    const centerPt = L.latLng(cLat, cLon);
+    state.picked = { name: boundary.name, latlng: centerPt };
+    void checkAlerts(centerPt);
+
+    const rightPad = window.innerWidth >= 760 ? 440 : 20;
+    const bottomPad = window.innerWidth >= 760 ? 120 : 260;
+    map.fitBounds(
+      [
+        [boundary.bounds.south, boundary.bounds.west],
+        [boundary.bounds.north, boundary.bounds.east],
+      ],
+      { paddingTopLeft: [24, 78], paddingBottomRight: [rightPad, bottomPad], maxZoom: 12 }
+    );
+
+    const latSpan = boundary.bounds.north - boundary.bounds.south;
+    const lonSpan = boundary.bounds.east - boundary.bounds.west;
+    const fitsFullRoads =
+      latSpan <= FULL_AREA_LIMITS.maxLatSpan && lonSpan <= FULL_AREA_LIMITS.maxLonSpan;
+
+    showToast(`Loading county road network & local weather for ${boundary.name}…`, {
+      kind: 'loading',
+    });
+    const [{ roads: allInBox, clamped }, localFc] = await Promise.all([
+      fetchRoads(boundary.bounds, fitsFullRoads ? { fullArea: true } : { countyOnly: true }),
+      fetchLocalForecast(boundary.bounds),
+    ]);
+    if (localFc) state.localForecast = localFc;
+    const inCounty = filterRoadsInBoundary(allInBox, boundary);
+    const countyRoads = inCounty.length > 0 ? inCounty : allInBox;
+    const elevations = await fetchRoadElevations(countyRoads, cLat, cLon);
+
+    hideInfoCard();
+    if (window.innerWidth < 760) {
+      hideGuide();
+      commute.close();
+    }
+
+    const summary = roads.show(countyRoads, fc, state.hour, elevations, {
+      method: state.saltMethod,
+      stateOverride: state.stateOverride,
+      units: state.units,
+      roadScope: state.roadScope,
+      audience: state.audience,
+      localForecast: state.localForecast,
+    });
+    showSaltCalculator(
+      summary,
+      state.stateOverride,
+      { mode: 'county', areaName: boundary.name },
+      state.units,
+      state.audience
+    );
+    const scopeNote = clamped ? ' (large county capped)' : '';
+    showToast(
+      `${boundary.name}: ${summary.roadsCount} county-salted roads · ${summary.counts.high} high risk${scopeNote}`,
+      { durationMs: 5000 }
+    );
+  } catch (err) {
+    console.error(err);
+    showToast('Could not load county roads (Overpass servers may be busy). Try again shortly.', {
+      kind: 'error',
+      durationMs: 6000,
+    });
+  } finally {
+    state.loadingRoads = false;
+    updateRoadsButton();
+  }
+}
+
+// ---------- "How the Model Works" Modal ----------
+
 const welcomeModal = getElement('welcome', HTMLDivElement);
-
-function dismissWorkflowHint(): void {
-  workflowHint.hidden = true;
-  try {
-    localStorage.setItem(WORKFLOW_HINT_KEY, '1');
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-function shouldShowWorkflowHint(): boolean {
-  try {
-    return !localStorage.getItem(WORKFLOW_HINT_KEY);
-  } catch {
-    return false;
-  }
-}
 
 function openModelModal(): void {
   welcomeModal.hidden = false;
@@ -711,8 +1064,6 @@ function closeModelModal(): void {
   welcomeModal.hidden = true;
 }
 
-getElement('workflow-dismiss', HTMLButtonElement).addEventListener('click', dismissWorkflowHint);
-getElement('workflow-how', HTMLButtonElement).addEventListener('click', openModelModal);
 getElement('help-btn', HTMLButtonElement).addEventListener('click', openModelModal);
 getElement('welcome-ok', HTMLButtonElement).addEventListener('click', closeModelModal);
 getElement('welcome-close', HTMLButtonElement).addEventListener('click', closeModelModal);
@@ -723,15 +1074,13 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     if (!welcomeModal.hidden) closeModelModal();
     if (!demoMenu.hidden) closeDemoMenu();
+    if (commute.isOpen()) commute.close();
   }
 });
 
-if (shouldShowWorkflowHint()) {
-  workflowHint.hidden = false;
-}
-
 // ---------- Start ----------
 
+applyAudienceMode(state.audience);
 map.fitBounds(bounds, { paddingTopLeft: [14, 84], paddingBottomRight: [14, 130] });
 document.body.classList.add('is-ready');
 
@@ -751,6 +1100,10 @@ async function start(): Promise<void> {
       showToast(`Offline: showing the forecast saved ${saved}.`, { durationMs: 6000 });
     } else {
       hideToast();
+    }
+    // Automatically jump to saved home town if the user pinned one earlier.
+    if (state.home) {
+      jumpToPlace(state.home.name, state.home.lat, state.home.lon, state.home.zoom);
     }
   } catch (err) {
     console.error(err);

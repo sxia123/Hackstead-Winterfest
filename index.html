@@ -3,12 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0b1017" />
+    <meta name="theme-color" content="#131518" />
     <meta
       name="description"
-      content="Zero-sensor winter road ice-risk planner, state DOT salt calculator, and storm emergency guide for local road crews and residents."
+      content="Winter road ice-risk planner, commute route checker, county & town DOT salt calculator, and NWS storm emergency guide."
     />
-    <title>Winter Road Ice Planner — Town Salt &amp; Storm Dispatch</title>
+    <title>Winter Road Ice Planner — Commute Safety &amp; DOT Salt Dispatch</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <script>
       try {
         document.documentElement.dataset.theme = localStorage.getItem('theme-v1') === 'light' ? 'light' : 'dark';
@@ -20,24 +21,15 @@
   <body>
     <div id="map" aria-label="Map of winter road ice risk"></div>
 
-    <!-- Top operations bar: brand identity, search, quick-jump, units, alerts & model info -->
+    <!-- Top operations command bar -->
     <header class="topbar">
       <div class="brand">
         <span class="brand__mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24">
-            <path
-              d="M12 2.5v19M4.8 7l14.4 10M4.8 17L19.2 7M9.5 4.2L12 6.5l2.5-2.3M9.5 19.8L12 17.5l2.5 2.3"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
+          <img src="/favicon.svg" alt="" width="32" height="32" />
         </span>
         <div class="brand__text">
           <strong class="brand__name">Winter Road Planner</strong>
-          <span class="brand__sub">DOT Ice &amp; Salt Dispatch</span>
+          <span id="brand-sub" class="brand__sub">Driver Ice &amp; Storm Guide</span>
         </div>
       </div>
 
@@ -49,9 +41,9 @@
         <input
           id="search-input"
           type="search"
-          placeholder="Search US town or city…"
+          placeholder="Search address, place, ZIP, or town…"
           autocomplete="off"
-          aria-label="Search US town or city"
+          aria-label="Search US address, landmark, ZIP code, or town"
           aria-controls="search-results"
         />
         <button
@@ -70,7 +62,58 @@
         <ul id="search-results" class="search__results" role="listbox" hidden></ul>
       </div>
 
+      <div class="topbar__utils">
+        <button
+          id="theme-btn"
+          class="cmd-btn cmd-btn--icon"
+          type="button"
+          aria-label="Switch to light mode"
+          title="Switch to light mode"
+        ></button>
+        <button
+          id="help-btn"
+          class="cmd-btn cmd-btn--icon"
+          type="button"
+          aria-label="How the ice &amp; salt model works"
+          title="How the ice &amp; salt model works"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <path
+              d="M9.6 9.3a2.6 2.6 0 0 1 4.9.9c0 1.6-2.4 2.1-2.4 3.6M12 17.2h.01"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      </div>
+
       <div class="topbar__actions">
+        <div class="mode-switch" role="group" aria-label="View mode">
+          <button id="mode-driver" class="mode-btn" type="button" aria-pressed="true" title="Plain-English driving safety &amp; commute mode">
+            Driver
+          </button>
+          <button id="mode-crew" class="mode-btn" type="button" aria-pressed="false" title="County &amp; town DOT salt dispatch mode">
+            Crew
+          </button>
+        </div>
+
+        <button
+          id="commute-btn"
+          class="cmd-btn"
+          type="button"
+          title="Check ice risk along a driving route (A to B)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="6" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <circle cx="18" cy="6" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <path d="M8.5 18H13a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+          <span>Route</span>
+        </button>
+
         <div class="demo-wrap">
           <button
             id="demo-btn"
@@ -78,7 +121,7 @@
             type="button"
             aria-expanded="false"
             aria-controls="demo-menu"
-            title="Jump to an active storm or demo town"
+            title="Jump to home town, active storm, or case-study town"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -89,9 +132,14 @@
                 stroke-linejoin="round"
               />
             </svg>
-            <span>Quick jump</span>
+            <span class="cmd-btn__short">Jump</span>
+            <span class="cmd-btn__full">Quick jump</span>
           </button>
           <div id="demo-menu" class="demo-menu" role="menu" hidden>
+            <button id="demo-home-btn" class="demo-menu__home" type="button" role="menuitem" hidden>
+              <span class="demo-menu__title">My home town</span>
+              <span id="demo-home-sub" class="demo-menu__sub"></span>
+            </button>
             <button id="demo-storm-btn" class="demo-menu__storm" type="button" role="menuitem">
               <span class="demo-menu__title">Active winter storm</span>
               <span id="demo-storm-sub" class="demo-menu__sub">Scanning 48-hour US forecast…</span>
@@ -106,7 +154,8 @@
             US
           </button>
           <button id="unit-metric" class="unit-btn" type="button" aria-pressed="false" title="Metric (°C, km, kg, tonnes)">
-            Metric
+            <span class="unit-btn__short">°C</span>
+            <span class="unit-btn__full">Metric</span>
           </button>
         </div>
 
@@ -127,60 +176,17 @@
             />
             <path d="M8.5 12l2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <span class="cmd-btn__label">Safety &amp; Alerts</span>
+          <span class="cmd-btn__short">Alerts</span>
+          <span class="cmd-btn__full">Safety &amp; Alerts</span>
           <span class="guide-btn__alert" id="guide-btn-alert" hidden>!</span>
-        </button>
-
-        <button
-          id="theme-btn"
-          class="cmd-btn cmd-btn--icon"
-          type="button"
-          aria-label="Switch to light mode"
-          title="Switch to light mode"
-        ></button>
-
-        <button
-          id="help-btn"
-          class="cmd-btn cmd-btn--icon"
-          type="button"
-          aria-label="How the ice &amp; salt model works"
-          title="How the ice &amp; salt model works"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" />
-            <path
-              d="M9.6 9.3a2.6 2.6 0 0 1 4.9.9c0 1.6-2.4 2.1-2.4 3.6M12 17.2h.01"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-            />
-          </svg>
         </button>
       </div>
     </header>
 
-    <!-- Non-blocking 3-step onboarding strip -->
-    <div id="workflow-hint" class="workflow-hint" role="region" aria-label="Quick workflow guide" hidden>
-      <div class="workflow-hint__steps">
-        <span class="wf-step"><i class="wf-num">1</i>Search or pick a town</span>
-        <span class="wf-sep" aria-hidden="true">→</span>
-        <span class="wf-step"><i class="wf-num">2</i>Load roads &amp; bridges</span>
-        <span class="wf-sep" aria-hidden="true">→</span>
-        <span class="wf-step"><i class="wf-num">3</i>Get DOT salt &amp; priority routes</span>
-      </div>
-      <div class="workflow-hint__actions">
-        <button id="workflow-how" class="workflow-hint__link" type="button">How it works</button>
-        <button id="workflow-dismiss" class="icon-close icon-close--sm" type="button" aria-label="Dismiss workflow guide">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
-        </button>
-      </div>
-    </div>
-
     <!-- Status / loading toast -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <!-- Zoomed-in road calculation triggers anchored neatly above the bottom dock -->
+    <!-- Zoomed-in road & county calculation triggers anchored neatly above the bottom dock -->
     <div id="area-actions" class="area-actions" hidden>
       <button id="roads-btn" class="pill-btn" type="button" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -192,20 +198,103 @@
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 8l5-4 6 2 5-2v12l-5 2-6-2-5 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
         </svg>
-        <span>Calculate full town</span>
+        <span id="town-btn-label">Check local roads</span>
+      </button>
+      <button id="county-btn" class="pill-btn" type="button" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 7l6-3 6 3 6-2v12l-6 2-6-3-6 2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+        </svg>
+        <span>County roads</span>
       </button>
     </div>
 
-    <!-- Spot weather & risk card (desktop: left below topbar; mobile: bottom sheet) -->
-    <section id="info-card" class="info-card" aria-live="polite" hidden>
-      <div class="info-card__head">
+    <!-- "Check My Commute" A -> B Route Panel -->
+    <section id="commute-panel" class="commute-panel" aria-label="Check commute route" hidden>
+      <div class="commute-panel__head">
         <div>
-          <div class="info-card__place" id="info-place"></div>
-          <div class="info-card__time" id="info-time"></div>
+          <span class="commute-panel__eyebrow">Route Ice Check</span>
+          <h2 class="commute-panel__title">Check My Commute</h2>
         </div>
-        <button id="info-close" class="icon-close" type="button" aria-label="Close spot details">
+        <button id="commute-close" class="icon-close" type="button" aria-label="Close route checker">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
         </button>
+      </div>
+
+      <form id="commute-form" class="commute-form">
+        <div class="commute-inputs-row">
+          <div class="commute-inputs-col">
+            <div class="commute-field commute-field--from">
+              <span class="commute-dot commute-dot--a" aria-hidden="true"></span>
+              <div class="commute-field__box">
+                <label class="sr-only" for="commute-from">Starting point</label>
+                <input id="commute-from" type="search" placeholder="Start: address, landmark, or town…" autocomplete="off" />
+                <ul id="commute-from-results" class="search__results" role="listbox" hidden></ul>
+              </div>
+            </div>
+            <div class="commute-field commute-field--to">
+              <span class="commute-dot commute-dot--b" aria-hidden="true"></span>
+              <div class="commute-field__box">
+                <label class="sr-only" for="commute-to">Destination</label>
+                <input id="commute-to" type="search" placeholder="Destination: address, landmark, or town…" autocomplete="off" />
+                <ul id="commute-to-results" class="search__results" role="listbox" hidden></ul>
+              </div>
+            </div>
+          </div>
+          <button
+            id="commute-swap"
+            class="commute-swap-btn"
+            type="button"
+            aria-label="Swap starting point and destination"
+            title="Swap From &amp; To"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
+        <div class="commute-form__actions">
+          <button id="commute-submit" class="action-btn action-btn--primary" type="submit">Check drive</button>
+          <button id="commute-clear" class="action-btn" type="button" hidden>Clear</button>
+        </div>
+      </form>
+
+      <div id="commute-result" class="commute-result" hidden>
+        <div id="commute-routes" class="commute-routes" role="group" aria-label="Route options" hidden></div>
+        <div class="commute-verdict-head">
+          <span class="risk-badge" id="commute-badge"></span>
+          <span id="commute-weather-badge" class="source-pill" hidden></span>
+        </div>
+        <p class="info-card__advice" id="commute-verdict"></p>
+        <div id="commute-window" class="driving-window"></div>
+        <dl id="commute-stats" class="info-card__grid"></dl>
+        <div id="commute-hazards-wrap" class="commute-hazards-wrap" hidden>
+          <div class="commute-hazards-title">Notable stretches along route</div>
+          <ul id="commute-hazards" class="commute-hazards"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Spot weather & driving-window card -->
+    <section id="info-card" class="info-card" aria-live="polite" hidden>
+      <div class="info-card__head">
+        <div class="info-card__title-wrap">
+          <div class="info-card__place-row">
+            <div class="info-card__place" id="info-place"></div>
+            <span id="info-source-badge" class="source-pill" hidden></span>
+          </div>
+          <div class="info-card__time" id="info-time"></div>
+        </div>
+        <div class="info-card__head-actions">
+          <button id="info-home-btn" class="home-pin-btn" type="button" aria-pressed="false" title="Save as your home town">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+            </svg>
+            <span>Set home</span>
+          </button>
+          <button id="info-close" class="icon-close" type="button" aria-label="Close spot details">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+          </button>
+        </div>
       </div>
 
       <!-- Shown when NWS has an active Watch, Warning, or Advisory -->
@@ -223,6 +312,12 @@
         <p class="info-card__advice" id="info-advice"></p>
       </div>
 
+      <!-- Plain-English 48-hour driving window ("Worst roads: Thu 4 AM – 9 AM") -->
+      <div id="info-window" class="driving-window">
+        <strong id="info-window-title"></strong>
+        <span id="info-window-detail"></span>
+      </div>
+
       <dl class="info-card__grid">
         <div class="stat-cell">
           <dt><span data-icon="thermometer" data-icon-size="13"></span>Air temp</dt>
@@ -233,7 +328,7 @@
           <dd id="info-feels"></dd>
         </div>
         <div class="stat-cell">
-          <dt><span data-icon="depth" data-icon-size="13"></span>On ground</dt>
+          <dt><span data-icon="depth" data-icon-size="13"></span><span id="info-depth-label">Snowpack</span></dt>
           <dd id="info-depth"></dd>
         </div>
         <div class="stat-cell">
@@ -244,60 +339,78 @@
 
       <div class="info-card__actions">
         <button id="info-roads" class="action-btn action-btn--primary" type="button">
-          Calculate town salt
+          Check local roads
+        </button>
+        <button id="info-county" class="action-btn" type="button" hidden>
+          Full county
         </button>
         <button id="info-guide" class="action-btn" type="button">
-          Safety &amp; alerts
+          What should I do?
         </button>
       </div>
     </section>
 
-    <!-- Road Ice & Salt Dispatch Drawer (desktop: right edge; mobile: bottom sheet) -->
-    <section id="salt-calc" class="salt-calc" aria-label="Road Ice and Salt Calculator" hidden>
+    <!-- Road Hazards & DOT Salt Dispatch Drawer -->
+    <section id="salt-calc" class="salt-calc" aria-label="Road Hazards and Salt Calculator" hidden>
       <div class="salt-calc__head">
-        <div class="salt-calc__state-row">
+        <div class="salt-calc__title-row">
           <span id="salt-agency" class="salt-calc__agency"></span>
+          <div class="salt-calc__icon-actions">
+            <button id="salt-refresh-btn" class="salt-calc__icon-btn" type="button" aria-label="Reload roads" title="Reload roads">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <button
+              id="salt-toggle-btn"
+              class="salt-calc__icon-btn salt-calc__chevron"
+              type="button"
+              aria-expanded="true"
+              aria-label="Collapse panel"
+              title="Collapse or expand"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <button id="salt-close-btn" class="salt-calc__icon-btn" type="button" aria-label="Close panel" title="Close">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
         </div>
-        <div class="salt-calc__head-actions">
-          <button
-            id="salt-guide-btn"
-            class="salt-calc__chip-btn"
-            type="button"
-            title="View NWS alerts and checklists for this area"
-          >
-            Alerts
-          </button>
-          <button
-            id="salt-town-btn"
-            class="salt-calc__chip-btn"
-            type="button"
-            aria-label="Use official town borders"
-            title="Recalculate using official town borders"
-          >
-            Full town
-          </button>
-          <button id="salt-refresh-btn" class="salt-calc__icon-btn" type="button" aria-label="Reload roads" title="Reload roads">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
-          <button
-            id="salt-toggle-btn"
-            class="salt-calc__icon-btn salt-calc__chevron"
-            type="button"
-            aria-expanded="true"
-            aria-label="Collapse calculator"
-            title="Collapse or expand"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
-          <button id="salt-close-btn" class="salt-calc__icon-btn" type="button" aria-label="Close calculator" title="Close">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-            </svg>
-          </button>
+        <div class="salt-calc__sub-row">
+          <span id="salt-weather-badge" class="source-pill"></span>
+          <div class="salt-calc__head-actions">
+            <button
+              id="salt-guide-btn"
+              class="salt-calc__chip-btn"
+              type="button"
+              title="View NWS alerts and checklists for this area"
+            >
+              Alerts
+            </button>
+            <button
+              id="salt-town-btn"
+              class="salt-calc__chip-btn"
+              type="button"
+              aria-label="Use official town borders"
+              title="Recalculate using official town borders"
+            >
+              Town borders
+            </button>
+            <button
+              id="salt-county-btn"
+              class="salt-calc__chip-btn"
+              type="button"
+              aria-label="Use official county borders"
+              title="Load County-salted roads inside official US County borders"
+              hidden
+            >
+              County borders
+            </button>
+          </div>
         </div>
       </div>
 
@@ -305,63 +418,78 @@
         <!-- 3 scannable KPI tiles -->
         <div class="salt-calc__kpis">
           <div class="kpi-tile kpi-tile--accent">
-            <span class="kpi-tile__label">Total salt</span>
+            <span id="salt-kpi-label-1" class="kpi-tile__label">Road risk</span>
             <strong id="salt-kpi-total" class="kpi-tile__value"></strong>
             <span id="salt-kpi-method" class="kpi-tile__sub"></span>
           </div>
           <div class="kpi-tile">
-            <span class="kpi-tile__label">Treat routes</span>
+            <span id="salt-kpi-label-2" class="kpi-tile__label">Risky roads</span>
             <strong id="salt-kpi-treat" class="kpi-tile__value"></strong>
             <span id="salt-kpi-lanes" class="kpi-tile__sub"></span>
           </div>
           <div class="kpi-tile">
-            <span class="kpi-tile__label">Priority risk</span>
+            <span id="salt-kpi-label-3" class="kpi-tile__label">Bridges &amp; hills</span>
             <strong id="salt-kpi-risk" class="kpi-tile__value"></strong>
             <span id="salt-kpi-med" class="kpi-tile__sub"></span>
           </div>
         </div>
 
-        <!-- State DOT chart + treatment method toggle -->
-        <div class="salt-calc__method-row">
-          <div class="salt-calc__method" role="group" aria-label="Salt treatment method">
-            <button type="button" class="salt-method-btn" data-method="prewet" aria-pressed="true">
-              Pre-wet salt
+        <!-- Road Jurisdiction Scope Toggle: All roads vs. County-salted only -->
+        <div class="road-scope-bar">
+          <div class="road-scope-switch" role="group" aria-label="Road jurisdiction filter">
+            <button id="road-scope-all" class="scope-btn" type="button" aria-pressed="true">
+              All roads
             </button>
-            <button type="button" class="salt-method-btn" data-method="dry" aria-pressed="false">
-              Dry rock salt
+            <button id="road-scope-county" class="scope-btn" type="button" aria-pressed="false">
+              County-salted
             </button>
           </div>
-          <label class="sr-only" for="salt-state-select">State DOT procedure</label>
-          <select id="salt-state-select" class="salt-calc__select" title="State DOT salting procedure"></select>
-        </div>
-        <div class="salt-calc__hint-row">
-          <p id="salt-method-hint" class="salt-calc__hint"></p>
-          <button id="salt-full-town-btn" class="salt-calc__full-btn" type="button" hidden>
-            Use town borders →
-          </button>
+          <p id="road-scope-note" class="salt-calc__hint" hidden></p>
         </div>
 
-        <div class="salt-calc__meta-bar">
-          <button id="salt-export-btn" class="salt-calc__export-btn" type="button" title="Download route &amp; dispatch salt matrix (CSV)">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 4v11m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-            <span>Export Dispatch CSV</span>
-          </button>
-          <details class="salt-calc__procedure">
-            <summary>State DOT rules &amp; sources</summary>
-            <dl class="salt-calc__proc-list">
-              <div><dt>Brine / pre-treat</dt><dd id="proc-brine"></dd></div>
-              <div><dt>Cold cutoff</dt><dd id="proc-cold"></dd></div>
-              <div><dt>Priority</dt><dd id="proc-priority"></dd></div>
-            </dl>
-            <p class="fineprint" id="proc-source"></p>
-          </details>
+        <!-- Crew / County DOT-specific controls (hidden in Driver mode) -->
+        <div id="salt-crew-controls" class="salt-crew-controls">
+          <div class="salt-calc__method-row">
+            <div class="salt-calc__method" role="group" aria-label="Salt treatment method">
+              <button type="button" class="salt-method-btn" data-method="prewet" aria-pressed="true">
+                Pre-wet salt
+              </button>
+              <button type="button" class="salt-method-btn" data-method="dry" aria-pressed="false">
+                Dry rock salt
+              </button>
+            </div>
+            <label class="sr-only" for="salt-state-select">State DOT procedure</label>
+            <select id="salt-state-select" class="salt-calc__select" title="State DOT salting procedure"></select>
+          </div>
+          <div class="salt-calc__hint-row">
+            <p id="salt-method-hint" class="salt-calc__hint"></p>
+            <button id="salt-full-town-btn" class="salt-calc__full-btn" type="button" hidden>
+              Use town borders →
+            </button>
+          </div>
+
+          <div class="salt-calc__meta-bar">
+            <button id="salt-export-btn" class="salt-calc__export-btn" type="button" title="Download route &amp; dispatch salt matrix (CSV)">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 4v11m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span>Export Dispatch CSV</span>
+            </button>
+            <details class="salt-calc__procedure">
+              <summary>State DOT rules &amp; sources</summary>
+              <dl class="salt-calc__proc-list">
+                <div><dt>Brine / pre-treat</dt><dd id="proc-brine"></dd></div>
+                <div><dt>Cold cutoff</dt><dd id="proc-cold"></dd></div>
+                <div><dt>Priority</dt><dd id="proc-priority"></dd></div>
+              </dl>
+              <p class="fineprint" id="proc-source"></p>
+            </details>
+          </div>
         </div>
 
         <div class="salt-calc__filters" role="tablist" aria-label="Filter roads">
           <button type="button" class="salt-filter-btn" data-filter="all" aria-selected="true">All</button>
-          <button type="button" class="salt-filter-btn" data-filter="treat" aria-selected="false">Needs salt</button>
+          <button type="button" class="salt-filter-btn" data-filter="treat" aria-selected="false">Risky</button>
           <button type="button" class="salt-filter-btn" data-filter="high" aria-selected="false">High risk</button>
           <button type="button" class="salt-filter-btn" data-filter="hazard" aria-selected="false">Bridges &amp; hills</button>
         </div>
@@ -448,7 +576,7 @@
             <path d="M3 20h18M4 16.5c2.5-2 5-2 8-.5s5.5 1.5 8-.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             <path d="M12 3v8M9.5 5.5L12 8l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <span>On ground</span>
+          <span id="layer-depth-label">Snowpack</span>
         </button>
         <button class="layer-btn" type="button" data-layer="temp" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -460,7 +588,7 @@
         <label class="toggle" title="Toggle falling snow &amp; freezing rain overlay">
           <input id="snow-toggle" type="checkbox" checked />
           <span class="toggle__track" aria-hidden="true"><span class="toggle__thumb"></span></span>
-          <span class="toggle__label">Precip</span>
+          <span id="precip-toggle-label" class="toggle__label">Snow/Rain</span>
         </label>
       </nav>
 
@@ -492,9 +620,12 @@
     <div id="welcome" class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title" hidden>
       <div class="welcome__card">
         <div class="welcome__head">
-          <div>
-            <span class="welcome__eyebrow">Zero-Sensor Municipal MDSS</span>
-            <h2 id="welcome-title">How Winter Road Planner Works</h2>
+          <div class="welcome__brand">
+            <img class="welcome__logo" src="/favicon.svg" alt="Winter Road Planner logo" width="42" height="42" />
+            <div>
+              <span class="welcome__eyebrow">Zero-Sensor Road Weather Model</span>
+              <h2 id="welcome-title">How Winter Road Planner Works</h2>
+            </div>
           </div>
           <button id="welcome-close" class="icon-close" type="button" aria-label="Close modal">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
@@ -503,25 +634,25 @@
 
         <ol class="model-steps">
           <li>
-            <strong>1. Moisture-gated icing physics</strong>
-            <span>Dry pavement below freezing stays low risk. Ice forms only when rain, snow, meltwater, or dew-point frost meets freezing surfaces.</span>
+            <strong>1. Local 3 km forecast + pavement energy balance</strong>
+            <span>Zoomed-in areas fetch a local 3×3 Open-Meteo mini-grid with solar radiation (sunlight warms dark asphalt) and 0 cm soil temperature (captures cold-soaked black ice).</span>
           </li>
           <li>
-            <strong>2. Elevation &amp; terrain grade</strong>
-            <span>Air temperature adjusts per road elevation (~3.5°F / 1,000 ft) and flags steep slopes (≥ 5% grade) where traction fails first.</span>
+            <strong>2. Elevation lapse rate &amp; non-bridge terrain grade</strong>
+            <span>Adjusts air temp from the local forecast elevation (~3.5°F / 1,000 ft) and flags steep slopes (≥ 5% grade) while skipping bridge DEM artifacts.</span>
           </li>
           <li>
-            <strong>3. Bridge decks freeze first</strong>
-            <span>OpenStreetMap bridges lose heat underneath and cool ~3°F colder than ground pavement, bumping priority risk upward.</span>
+            <strong>3. Bridge decks freeze first &amp; moisture gating</strong>
+            <span>Dry pavement stays low risk. OpenStreetMap bridges lose ground warmth and cool ~3°F colder than asphalt, raising priority risk when wet or frosty.</span>
           </li>
           <li>
-            <strong>4. Published state DOT salt charts</strong>
-            <span>Matches each road's surface temperature and class against lower-48 DOT manuals (pre-wet vs. dry cutoffs) and exports CSV dispatch sheets.</span>
+            <strong>4. Driver mode, County borders &amp; DOT salt charts</strong>
+            <span>Switch between Driver mode (commute checker &amp; driving windows) and Crew mode (All roads vs. County-salted routes, 48-state DOT manuals, truckloads &amp; CSV export).</span>
           </li>
         </ol>
 
         <p class="fineprint">
-          Planning estimate from forecast &amp; terrain data (Open-Meteo, OpenStreetMap, US Census, NWS). Always follow official warnings and field conditions.
+          Planning estimate from open forecast &amp; terrain data (Open-Meteo, OpenStreetMap, OSRM, US Census, NWS). Always follow official warnings and field conditions.
         </p>
         <div class="welcome__footer">
           <button id="welcome-ok" class="action-btn action-btn--primary" type="button">Back to map</button>
