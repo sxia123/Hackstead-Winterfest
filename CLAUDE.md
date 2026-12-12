@@ -1,4 +1,4 @@
-# Project: Winter road ice-risk and salt planner (Hackstead Winterfest)
+# Project: WARP (Winter Alerts & Road Planner), a winter road ice-risk and salt planner (Hackstead Winterfest)
 
 Hackathon project for Hackstead Winterfest (theme: Winter Emergency Services). Team of 3 students, 14-day build. Some of us are newer to coding, so keep code readable, comment the non-obvious parts, and explain changes in plain language.
 
@@ -51,7 +51,7 @@ For each road segment in the selected area:
 - Look: dark mode (default since 2026-12-08) and light mode with a toggle in the top bar; all colors are CSS variables in `src/style.css`. Panels use a card layout with Inter font and Lucide line icons (`src/ui/icons.ts`), no emoji (decided 2026-12-07).
 - Challenge fit: a "What should I do?" guide covers prepare / during / after a storm for families, neighbors and road crews, with official NWS alerts and checklists. Every safety tip must cite an official source in `src/guidance/advice.ts`; never write safety or medical advice from memory (decided 2026-12-06).
 - Coverage: lower 48 US states first; Alaska and Hawaii need their own weather grids. Country view uses a coarse ~400-point Open-Meteo grid fetched by the browser and cached for an hour, to stay inside Open-Meteo's free limits (600/min, 10,000/day).
-- Project name:
+- Project name: WARP, short for Winter Alerts & Road Planner (decided 2026-12-12; was "Winter Road Ice Planner"). Logo still to come.
 - Salt chart used:
 
 ## Must-have features
