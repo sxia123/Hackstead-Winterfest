@@ -1,105 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- WARP logo: a snowflake whose top four arms end in W, A, R, P -->
   <defs>
-    <clipPath id="wrp-clip">
-      <rect x="3" y="3" width="58" height="58" rx="15" />
-    </clipPath>
-    <linearGradient id="wrp-sky" x1="32" y1="3" x2="32" y2="42" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0b2863" />
-      <stop offset="58%" stop-color="#1a73e8" />
-      <stop offset="100%" stop-color="#60a5fa" />
+    <linearGradient id="sky" x1="32" y1="3" x2="32" y2="61" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0b2863"/><stop offset="0.6" stop-color="#1a5fd0"/><stop offset="1" stop-color="#3b8cf0"/>
     </linearGradient>
-    <linearGradient id="wrp-ground" x1="32" y1="31" x2="32" y2="61" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#dbeafe" />
-      <stop offset="55%" stop-color="#93c5fd" />
-      <stop offset="100%" stop-color="#60a5fa" />
-    </linearGradient>
-    <linearGradient id="wrp-asphalt" x1="32" y1="32" x2="32" y2="61" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#334155" />
-      <stop offset="45%" stop-color="#1e293b" />
-      <stop offset="100%" stop-color="#0f172a" />
-    </linearGradient>
-    <linearGradient id="wrp-sheen" x1="22" y1="40" x2="42" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0" />
-      <stop offset="50%" stop-color="#7dd3fc" stop-opacity="0.28" />
-      <stop offset="100%" stop-color="#7dd3fc" stop-opacity="0" />
-    </linearGradient>
-    <radialGradient id="wrp-halo" cx="32" cy="19.5" r="14" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34" />
-      <stop offset="65%" stop-color="#bae6fd" stop-opacity="0.12" />
-      <stop offset="100%" stop-color="#bae6fd" stop-opacity="0" />
+    <radialGradient id="glow" cx="32" cy="32" r="27" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.24"/><stop offset="0.7" stop-color="#bae6fd" stop-opacity="0.06"/><stop offset="1" stop-color="#bae6fd" stop-opacity="0"/>
     </radialGradient>
   </defs>
-
-  <g clip-path="url(#wrp-clip)">
-    <!-- Winter sky -->
-    <rect x="3" y="3" width="58" height="58" fill="url(#wrp-sky)" />
-
-    <!-- Soft frost halo behind ice crystal -->
-    <circle cx="32" cy="19.5" r="15" fill="url(#wrp-halo)" />
-
-    <!-- Subtle falling snow dots -->
-    <circle cx="13" cy="12" r="1.2" fill="#e0f2fe" fill-opacity="0.7" />
-    <circle cx="51" cy="13" r="1.1" fill="#e0f2fe" fill-opacity="0.65" />
-    <circle cx="18" cy="23" r="0.95" fill="#bae6fd" fill-opacity="0.55" />
-    <circle cx="47" cy="24" r="0.95" fill="#bae6fd" fill-opacity="0.55" />
-
-    <!-- Back mountain silhouettes -->
-    <path d="M2 36 L14 27 L24 34 L34 29 L48 25 L62 35 L62 62 L2 62 Z" fill="#17408b" fill-opacity="0.65" />
-
-    <!-- Snow-covered foreground valley banks -->
-    <path d="M2 37 C11 33, 21 34, 32 33.5 C43 34, 53 33, 62 37 L62 62 L2 62 Z" fill="url(#wrp-ground)" />
-    <path d="M2 37 C11 33, 21 34, 32 33.5 C43 34, 53 33, 62 37" stroke="#ffffff" stroke-width="1.4" stroke-opacity="0.75" />
-
-    <!-- Winding S-curve asphalt road -->
-    <path
-      d="M11 61 C14 48, 28 45, 29.5 33.5 L34.5 33.5 C36 45, 49 48, 53 61 Z"
-      fill="url(#wrp-asphalt)"
-    />
-    <!-- Subtle icy pavement glaze sheen -->
-    <path
-      d="M21 59 C23 48, 30 44, 31 35 L33.5 35 C34.5 44, 41 48, 43 59 Z"
-      fill="url(#wrp-sheen)"
-    />
-
-    <!-- Crisp snow-white highway shoulder edges -->
-    <path d="M11.6 61 C14.6 48, 28.2 45, 29.6 33.6" stroke="#ffffff" stroke-width="2" stroke-linecap="round" />
-    <path d="M52.4 61 C48.4 48, 35.8 45, 34.4 33.6" stroke="#ffffff" stroke-width="2" stroke-linecap="round" />
-
-    <!-- Google-amber center highway dashes -->
-    <path
-      d="M32 36.2 C32.3 42, 31.6 48.5, 32 58.2"
-      stroke="#fbbc04"
-      stroke-width="2.4"
-      stroke-linecap="round"
-      stroke-dasharray="4.2 3.8"
-    />
-
-    <!-- Detailed 6-fold symmetrical ice crystal -->
-    <g transform="translate(0, -0.5)">
-      <g stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M32 9.5 L32 30.5" />
-        <path d="M41.09 14.75 L22.91 25.25" />
-        <path d="M22.91 14.75 L41.09 25.25" />
-      </g>
-      <g stroke="#e0f2fe" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M34.5 12.1 L32 14.6 L29.5 12.1" />
-        <path d="M29.5 27.9 L32 25.4 L34.5 27.9" />
-        <path d="M40.09 18.22 L36.68 17.30 L37.59 13.88" />
-        <path d="M40.09 21.78 L36.68 22.70 L37.59 26.12" />
-        <path d="M23.91 21.78 L27.32 22.70 L26.41 26.12" />
-        <path d="M23.91 18.22 L27.32 17.30 L26.41 13.88" />
-      </g>
-      <polygon
-        points="32,16.8 34.77,18.4 34.77,21.6 32,23.2 29.23,21.6 29.23,18.4"
-        fill="#1a73e8"
-        stroke="#ffffff"
-        stroke-width="1.4"
-        stroke-linejoin="round"
-      />
-      <circle cx="32" cy="20" r="1.2" fill="#ffffff" />
-    </g>
-  </g>
-
-  <!-- Crisp outer glass edge -->
-  <rect x="3.75" y="3.75" width="56.5" height="56.5" rx="14.25" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5" />
+  <rect x="3" y="3" width="58" height="58" rx="15" fill="url(#sky)"/>
+  <circle cx="32" cy="32" r="27" fill="url(#glow)"/>
+  <circle cx="11" cy="50" r="1.0" fill="#e0f2fe" fill-opacity="0.55"/><circle cx="53" cy="50" r="0.9" fill="#e0f2fe" fill-opacity="0.5"/><circle cx="8" cy="31" r="0.7" fill="#e0f2fe" fill-opacity="0.4"/><circle cx="56" cy="30" r="0.7" fill="#e0f2fe" fill-opacity="0.4"/><circle cx="19" cy="57" r="0.8" fill="#e0f2fe" fill-opacity="0.45"/><circle cx="45" cy="57" r="0.8" fill="#e0f2fe" fill-opacity="0.45"/><circle cx="32" cy="6.5" r="0.7" fill="#e0f2fe" fill-opacity="0.35"/>
+  <g stroke="#ffffff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" fill="none"><g transform="translate(32 32) rotate(-90) translate(0 0)"><path d="M0 -5 L0 -10.2"/><path d="M-2.10 -9.44 L0.00 -7.34 L2.10 -9.44" stroke-width="1.43"/><g transform="translate(0 -10.2)"><path d="M-5.70 -12.00 L-2.85 0.00 L0.00 -7.20 L2.85 0.00 L5.70 -12.00"/></g></g><g transform="translate(32 32) rotate(-30) translate(0 0)"><path d="M0 -5 L0 -10.2"/><path d="M-2.10 -9.44 L0.00 -7.34 L2.10 -9.44" stroke-width="1.43"/><g transform="translate(0 -10.2)"><path d="M-4.92 0.00 L0.00 -12.00 L4.92 0.00"/><path d="M-3.15 -4.32 L3.15 -4.32"/></g></g><g transform="translate(32 32) rotate(30) translate(0 0)"><path d="M0 -5 L0 -10.2"/><path d="M-2.10 -9.44 L0.00 -7.34 L2.10 -9.44" stroke-width="1.43"/><g transform="translate(0 -10.2)"><path d="M0.00 0.00 L0.00 -12.00 L1.80 -12.00 A3.24 3.24 0 0 1 1.80 -5.52 L0.00 -5.52"/><path d="M1.26 -5.52 L5.84 0.00"/></g></g><g transform="translate(32 32) rotate(90) translate(0 0)"><path d="M0 -5 L0 -10.2"/><path d="M-2.10 -9.44 L0.00 -7.34 L2.10 -9.44" stroke-width="1.43"/><g transform="translate(0 -10.2)"><path d="M0.00 0.00 L0.00 -12.00 L1.80 -12.00 A3.24 3.24 0 0 1 1.80 -5.52 L0.00 -5.52"/></g></g><g transform="translate(32 32) rotate(150) translate(0 0)"><path d="M0 -5 L0 -22.2"/><path d="M-4.40 -20.70 L0.00 -16.20 L4.40 -20.70"/><path d="M-3.20 -14.70 L0.00 -11.20 L3.20 -14.70"/><path d="M0 -24.8 L1.6 -23.0 L0 -21.2 L-1.6 -23.0 Z" fill="#ffffff" stroke="none"/></g><g transform="translate(32 32) rotate(-150) translate(0 0)"><path d="M0 -5 L0 -22.2"/><path d="M-4.40 -20.70 L0.00 -16.20 L4.40 -20.70"/><path d="M-3.20 -14.70 L0.00 -11.20 L3.20 -14.70"/><path d="M0 -24.8 L1.6 -23.0 L0 -21.2 L-1.6 -23.0 Z" fill="#ffffff" stroke="none"/></g><g transform="translate(32 32) rotate(0) translate(0 0)"><path d="M0 -5.9 L0 -7.6" stroke-width="1.26" stroke-opacity="0.85"/></g><g transform="translate(32 32) rotate(0) translate(0 0)"><circle cx="0" cy="-8.90" r="0.85" fill="#e0f2fe" stroke="none"/></g><g transform="translate(32 32) rotate(60) translate(0 0)"><path d="M0 -5.9 L0 -7.6" stroke-width="1.26" stroke-opacity="0.85"/></g><g transform="translate(32 32) rotate(60) translate(0 0)"><circle cx="0" cy="-8.90" r="0.85" fill="#e0f2fe" stroke="none"/></g><g transform="translate(32 32) rotate(-60) translate(0 0)"><path d="M0 -5.9 L0 -7.6" stroke-width="1.26" stroke-opacity="0.85"/></g><g transform="translate(32 32) rotate(-60) translate(0 0)"><circle cx="0" cy="-8.90" r="0.85" fill="#e0f2fe" stroke="none"/></g><g transform="translate(32 32) rotate(120) translate(0 0)"><path d="M0 -5.9 L0 -7.6" stroke-width="1.26" stroke-opacity="0.85"/></g><g transform="translate(32 32) rotate(120) translate(0 0)"><circle cx="0" cy="-8.90" r="0.85" fill="#e0f2fe" stroke="none"/></g><g transform="translate(32 32) rotate(-120) translate(0 0)"><path d="M0 -5.9 L0 -7.6" stroke-width="1.26" stroke-opacity="0.85"/></g><g transform="translate(32 32) rotate(-120) translate(0 0)"><circle cx="0" cy="-8.90" r="0.85" fill="#e0f2fe" stroke="none"/></g><g transform="translate(32 32) rotate(180) translate(0 0)"><path d="M0 -5.9 L0 -7.6" stroke-width="1.26" stroke-opacity="0.85"/></g><g transform="translate(32 32) rotate(180) translate(0 0)"><circle cx="0" cy="-8.90" r="0.85" fill="#e0f2fe" stroke="none"/></g></g><polygon points="34.50,27.67 37.00,32.00 34.50,36.33 29.50,36.33 27.00,32.00 29.50,27.67" fill="#1a73e8" stroke="#ffffff" stroke-width="1.84" stroke-linejoin="round"/><polygon points="33.25,29.83 34.50,32.00 33.25,34.17 30.75,34.17 29.50,32.00 30.75,29.83" fill="#ffffff" fill-opacity="0.9"/>
 </svg>
