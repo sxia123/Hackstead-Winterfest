@@ -10,13 +10,7 @@
     />
     <title>WARP — Winter Alerts &amp; Road Planner</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <script>
-      try {
-        document.documentElement.dataset.theme = localStorage.getItem('theme-v1') === 'light' ? 'light' : 'dark';
-      } catch (e) {
-        document.documentElement.dataset.theme = 'dark';
-      }
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="map" aria-label="Map of winter road ice risk"></div>
@@ -39,8 +33,18 @@
           <path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
         </svg>
         <input
+          id="search-hp"
+          class="hp-trap"
+          type="text"
+          name="website"
+          tabindex="-1"
+          autocomplete="off"
+          aria-hidden="true"
+        />
+        <input
           id="search-input"
           type="search"
+          maxlength="120"
           placeholder="Search address, place, ZIP, or town…"
           autocomplete="off"
           aria-label="Search US address, landmark, ZIP code, or town"

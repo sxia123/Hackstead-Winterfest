@@ -8,6 +8,7 @@
 
 import { US_ALL_BOUNDS, isOnLand } from '../geo/usLand';
 import { escapeHtml } from '../map/roadsLayer';
+import { RateLimitError, consumeQuota, dedupeInflight, sanitizeSearchQuery } from './antiSpam';
 import { getElement } from './dom';
 import { iconHtml } from './icons';
 import type { IconName } from './icons';
@@ -278,7 +279,11 @@ export function setupSearch(
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
         shake(searchBox);
-        onError('Search is not working right now. Try again in a moment.');
+        onError(
+          err instanceof RateLimitError
+            ? err.message
+            : 'Search is not working right now. Try again in a moment.'
+        );
       } finally {
         if (id === requestId) searchBox.classList.remove('is-busy');
       }
@@ -569,38 +574,42 @@ export async function geocodeUsPlaces(
   bias?: SearchBias,
   signal?: AbortSignal
 ): Promise<Place[]> {
-  const trimmed = query.trim();
+  const trimmed = sanitizeSearchQuery(query);
   if (trimmed.length < 2) return [];
 
   const key = cacheKey(trimmed, bias);
   const hit = queryCache.get(key);
   if (hit) return hit;
 
-  // Ask US Census in parallel with Photon for street addresses; Census covers
-  // nearly every US house number even when OpenStreetMap hasn't mapped it yet.
-  const censusRequest = looksLikeStreetAddress(trimmed)
-    ? queryCensus(trimmed, signal).catch(() => [] as Place[])
-    : Promise.resolve([] as Place[]);
+  consumeQuota('search');
 
-  let photonResults: Place[] = [];
-  try {
-    photonResults = await queryPhoton(trimmed, bias, signal);
-  } catch (err) {
-    if ((err as Error)?.name === 'AbortError') throw err;
-  }
+  return dedupeInflight(`geo:${key}`, async () => {
+    // Ask US Census in parallel with Photon for street addresses; Census covers
+    // nearly every US house number even when OpenStreetMap hasn't mapped it yet.
+    const censusRequest = looksLikeStreetAddress(trimmed)
+      ? queryCensus(trimmed, signal).catch(() => [] as Place[])
+      : Promise.resolve([] as Place[]);
 
-  const exact = await censusRequest;
-  let found = exact.length > 0 ? mergeAddressMatches(exact, photonResults) : photonResults;
-  if (found.length === 0) {
-    found = await queryOpenMeteoFallback(trimmed, signal);
-  }
+    let photonResults: Place[] = [];
+    try {
+      photonResults = await queryPhoton(trimmed, bias, signal);
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') throw err;
+    }
 
-  if (queryCache.size >= 40) {
-    const oldest = queryCache.keys().next().value;
-    if (oldest) queryCache.delete(oldest);
-  }
-  queryCache.set(key, found);
-  return found;
+    const exact = await censusRequest;
+    let found = exact.length > 0 ? mergeAddressMatches(exact, photonResults) : photonResults;
+    if (found.length === 0) {
+      found = await queryOpenMeteoFallback(trimmed, signal);
+    }
+
+    if (queryCache.size >= 40) {
+      const oldest = queryCache.keys().next().value;
+      if (oldest) queryCache.delete(oldest);
+    }
+    queryCache.set(key, found);
+    return found;
+  });
 }
 
 /** "12 Oak St", "71 E Main St" or "12B Main Street": a house number, then a word. */

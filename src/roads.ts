@@ -2,6 +2,8 @@
 // Overpass API mirrors. Each road comes back with its shape (list of points)
 // and its OSM tags, including highway route numbers (ref) and exit numbers.
 
+import { consumeQuota, dedupeInflight } from './ui/antiSpam';
+
 /** A map area, in degrees of latitude/longitude. */
 export interface BoundingBox {
   south: number;
@@ -131,42 +133,46 @@ export async function fetchRoads(
     return { roads: diskHit, clamped };
   }
 
-  const bbox = `${queryBox.south.toFixed(4)},${queryBox.west.toFixed(4)},${queryBox.north.toFixed(4)},${queryBox.east.toFixed(4)}`;
-  const overpassTimeoutSec = fullArea || countyOnly ? 28 : 18;
-  const httpTimeoutMs = fullArea || countyOnly ? FULL_AREA_TIMEOUT_MS : SERVER_TIMEOUT_MS;
+  return dedupeInflight(`roads:${key}`, async () => {
+    consumeQuota('roads');
 
-  let query: string;
-  if (countyOnly) {
-    // County-wide optimization: skip residential side streets and Interstates on the server
-    // so full-county highway networks stay fast and compact on public Overpass mirrors.
-    const countyPattern = `^(${COUNTY_QUERY_TYPES.join('|')})(_link)?$`;
-    query =
-      `[out:json][timeout:${overpassTimeoutSec}];(` +
-      `way["highway"~"${countyPattern}"](${bbox});` +
-      `way["highway"]["ref"~"^(CR|Co\\\\.?\\\\s*Rd|County|CSAH|CTH|CH)[\\\\s-]",i](${bbox});` +
-      `);out geom qt;`;
-  } else {
-    const typePattern = `^(${ROAD_TYPES.join('|')})(_link)?$`;
-    query = `[out:json][timeout:${overpassTimeoutSec}];(way["highway"~"${typePattern}"](${bbox});node(w)["highway"="motorway_junction"];);out geom qt;`;
-  }
+    const bbox = `${queryBox.south.toFixed(4)},${queryBox.west.toFixed(4)},${queryBox.north.toFixed(4)},${queryBox.east.toFixed(4)}`;
+    const overpassTimeoutSec = fullArea || countyOnly ? 28 : 18;
+    const httpTimeoutMs = fullArea || countyOnly ? FULL_AREA_TIMEOUT_MS : SERVER_TIMEOUT_MS;
 
-  const json = await queryOverpass(query, httpTimeoutMs);
-
-  // Index motorway_junction nodes and parent motorway/trunk refs by coordinate
-  // so exit ramps can inherit their exit number and parent Interstate ref.
-  const junctionByCoord = new Map<string, string>();
-  for (const el of json.elements) {
-    if (isJunctionNode(el) && el.tags?.ref) {
-      junctionByCoord.set(coordKey(el.lat, el.lon), el.tags.ref);
+    let query: string;
+    if (countyOnly) {
+      // County-wide optimization: skip residential side streets and Interstates on the server
+      // so full-county highway networks stay fast and compact on public Overpass mirrors.
+      const countyPattern = `^(${COUNTY_QUERY_TYPES.join('|')})(_link)?$`;
+      query =
+        `[out:json][timeout:${overpassTimeoutSec}];(` +
+        `way["highway"~"${countyPattern}"](${bbox});` +
+        `way["highway"]["ref"~"^(CR|Co\\\\.?\\\\s*Rd|County|CSAH|CTH|CH)[\\\\s-]",i](${bbox});` +
+        `);out geom qt;`;
+    } else {
+      const typePattern = `^(${ROAD_TYPES.join('|')})(_link)?$`;
+      query = `[out:json][timeout:${overpassTimeoutSec}];(way["highway"~"${typePattern}"](${bbox});node(w)["highway"="motorway_junction"];);out geom qt;`;
     }
-  }
 
-  const ways = json.elements.filter(isWayWithGeometry);
-  const roads = buildRoads(ways, junctionByCoord);
+    const json = await queryOverpass(query, httpTimeoutMs);
 
-  cache.set(key, roads);
-  writeStoredRoads(key, roads);
-  return { roads, clamped };
+    // Index motorway_junction nodes and parent motorway/trunk refs by coordinate
+    // so exit ramps can inherit their exit number and parent Interstate ref.
+    const junctionByCoord = new Map<string, string>();
+    for (const el of json.elements) {
+      if (isJunctionNode(el) && el.tags?.ref) {
+        junctionByCoord.set(coordKey(el.lat, el.lon), el.tags.ref);
+      }
+    }
+
+    const ways = json.elements.filter(isWayWithGeometry);
+    const roads = buildRoads(ways, junctionByCoord);
+
+    cache.set(key, roads);
+    writeStoredRoads(key, roads);
+    return { roads, clamped };
+  });
 }
 
 function clampBox(

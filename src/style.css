@@ -4299,3 +4299,14 @@ details[open] > summary .m-plus {
 .topbar:has(.demo-menu:not([hidden]), .search__results:not([hidden])) {
   z-index: 1300;
 }
+
+/* Invisible off-screen honeypot field that only form-filling bots populate. */
+.hp-trap {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}

@@ -13,6 +13,7 @@ import { formatHour, getElement } from './dom';
 import { iconHtml } from './icons';
 import type { IconName } from './icons';
 import type { HomePlace } from './mode';
+import { RateLimitError, consumeQuota } from './antiSpam';
 import { addClearButton, countTo, flashSuccess, replayClass, revealText, shake, swapText } from './motion';
 import {
   geocodeUsPlaces,
@@ -187,6 +188,14 @@ export function setupCommutePanel(
     }
 
     let checked = false;
+    try {
+      consumeQuota('route');
+    } catch (err) {
+      shake(form);
+      onError(err instanceof RateLimitError ? err.message : 'Please wait before checking again.');
+      return;
+    }
+
     submitBtn.disabled = true;
     submitBtn.classList.add('is-busy');
     swapText(submitBtn, 'Checking…');

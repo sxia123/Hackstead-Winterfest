@@ -8,6 +8,7 @@
 //   radiation, 0 cm soil temperature (cold soak / ground warmth), and terrain elevation.
 
 import type { BoundingBox } from '../roads';
+import { dedupeInflight } from '../ui/antiSpam';
 import type { PointReport, PointSeries } from './forecast';
 import {
   buildAlignedUtcHours,
@@ -86,64 +87,66 @@ export async function fetchLocalForecast(box: BoundingBox): Promise<LocalForecas
     return hit;
   }
 
-  const rows = 3;
-  const cols = 3;
-  const lats: string[] = [];
-  const lons: string[] = [];
-  for (let r = 0; r < rows; r++) {
-    const lat = south + ((north - south) * r) / (rows - 1);
-    for (let c = 0; c < cols; c++) {
-      const lon = west + ((east - west) * c) / (cols - 1);
-      lats.push(lat.toFixed(4));
-      lons.push(lon.toFixed(4));
-    }
-  }
-
-  const params = new URLSearchParams({
-    latitude: lats.join(','),
-    longitude: lons.join(','),
-    hourly:
-      'temperature_2m,dew_point_2m,precipitation,snowfall,snow_depth,weather_code,' +
-      'wind_speed_10m,shortwave_radiation,soil_temperature_0cm',
-    forecast_hours: String(FORECAST_HOURS),
-    temperature_unit: 'fahrenheit',
-    wind_speed_unit: 'mph',
-    precipitation_unit: 'inch',
-    timezone: 'GMT',
-  });
-
-  let points: RawLocalPoint[] | null = null;
-  if (!isOpenMeteoRateLimited()) {
-    try {
-      const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, {
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-      if (res.status === 429) {
-        markOpenMeteoRateLimited();
-      } else if (res.ok) {
-        const raw: RawLocalPoint | RawLocalPoint[] = await res.json();
-        const list = Array.isArray(raw) ? raw : [raw];
-        if (list.length === rows * cols && list[0]?.hourly?.time?.length) {
-          points = list;
-        }
+  return dedupeInflight(`local:${key}`, async () => {
+    const rows = 3;
+    const cols = 3;
+    const lats: string[] = [];
+    const lons: string[] = [];
+    for (let r = 0; r < rows; r++) {
+      const lat = south + ((north - south) * r) / (rows - 1);
+      for (let c = 0; c < cols; c++) {
+        const lon = west + ((east - west) * c) / (cols - 1);
+        lats.push(lat.toFixed(4));
+        lons.push(lon.toFixed(4));
       }
-    } catch {
-      // Fall through cleanly to MET Norway backup below.
     }
-  }
 
-  if (!points) {
-    points = await fetchMetNoLocalGrid(south, north, west, east, rows, cols);
-  }
-  if (!points) return null;
+    const params = new URLSearchParams({
+      latitude: lats.join(','),
+      longitude: lons.join(','),
+      hourly:
+        'temperature_2m,dew_point_2m,precipitation,snowfall,snow_depth,weather_code,' +
+        'wind_speed_10m,shortwave_radiation,soil_temperature_0cm',
+      forecast_hours: String(FORECAST_HOURS),
+      temperature_unit: 'fahrenheit',
+      wind_speed_unit: 'mph',
+      precipitation_unit: 'inch',
+      timezone: 'GMT',
+    });
 
-  const built = buildLocalForecast(points, south, north, west, east, rows, cols);
-  if (memCache.size >= MAX_CACHE_ENTRIES) {
-    const oldestKey = memCache.keys().next().value;
-    if (oldestKey) memCache.delete(oldestKey);
-  }
-  memCache.set(key, built);
-  return built;
+    let points: RawLocalPoint[] | null = null;
+    if (!isOpenMeteoRateLimited()) {
+      try {
+        const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, {
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        if (res.status === 429) {
+          markOpenMeteoRateLimited();
+        } else if (res.ok) {
+          const raw: RawLocalPoint | RawLocalPoint[] = await res.json();
+          const list = Array.isArray(raw) ? raw : [raw];
+          if (list.length === rows * cols && list[0]?.hourly?.time?.length) {
+            points = list;
+          }
+        }
+      } catch {
+        // Fall through cleanly to MET Norway backup below.
+      }
+    }
+
+    if (!points) {
+      points = await fetchMetNoLocalGrid(south, north, west, east, rows, cols);
+    }
+    if (!points) return null;
+
+    const built = buildLocalForecast(points, south, north, west, east, rows, cols);
+    if (memCache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = memCache.keys().next().value;
+      if (oldestKey) memCache.delete(oldestKey);
+    }
+    memCache.set(key, built);
+    return built;
+  });
 }
 
 /** Fallback local 3x3 grid via MET Norway using 4 corners + center (5 requests). */
