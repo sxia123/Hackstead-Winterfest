@@ -128,7 +128,7 @@ function tracePath(
       const { x, y } = project(p);
       if (i === 0) {
         path.moveTo(x, y);
-      } else if (Math.abs(x - lastX) + Math.abs(y - lastY) > 0.5 || i === line.length - 1) {
+      } else if (Math.abs(x - lastX) + Math.abs(y - lastY) > 0.25 || i === line.length - 1) {
         path.lineTo(x, y);
       } else {
         return;

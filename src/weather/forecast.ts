@@ -50,17 +50,18 @@ function makeRegion(
 }
 
 // Ordered coarsest -> finest so fieldCanvas draws higher-resolution grids on
-// top along the US-Canada border.
+// top along the US-Canada border. Bounds cover all 50 US states + all 13
+// Canadian provinces & territories including Ellesmere Island (83°N).
 export const FORECAST_REGIONS: GridRegion[] = [
-  makeRegion('canada_north', 60, 76, -140, -60, 4.0, 8.0),
-  makeRegion('canada_south', 42, 60, -140, -52, 3.0, 4.0),
+  makeRegion('canada_north', 60, 84, -144, -56, 4.0, 8.0),
+  makeRegion('canada_south', 40, 60, -144, -52, 2.5, 4.0),
   makeRegion('alaska', 51, 71, -180, -130, 2.5, 5.0),
   makeRegion('conus', 24, 50, -125, -65, 2.0, 2.5),
   makeRegion('hawaii', 18.4, 22.6, -160.8, -154.2, 0.7, 0.825),
 ];
 
 const FORECAST_HOURS = 48;
-const CACHE_KEY = 'forecast-grid-v7';
+const CACHE_KEY = 'forecast-grid-v8';
 const CACHE_MAX_AGE_MS = 60 * 60 * 1000;
 const POINTS_PER_REQUEST = 200;
 

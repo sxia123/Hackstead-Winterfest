@@ -94,33 +94,44 @@ export class FieldCanvas {
 
     const { canvas: small, primaryRegion } = this.paintSmall(view, fc, layer, hour);
 
-    // Blur once onto a reusable offscreen canvas, then stamp inside US and Canada
-    // separately so overlapping border edges never cancel out under evenodd clipping.
+    // Blur once onto a reusable padded offscreen canvas, then stamp inside US
+    // and Canada separately so overlapping border edges never cancel out under
+    // evenodd clipping and viewport edges never fade to transparent black.
     const pxPerDegree = view.width / Math.max(0.0001, view.lons[view.width - 1] - view.lons[0]);
     const blurPx = Math.min(24, pxPerDegree * primaryRegion.dLon * 0.3);
+    const pad = Math.ceil(blurPx);
     const drawW = small.width * SAMPLE_STEP;
     const drawH = small.height * SAMPLE_STEP;
+    const bw = view.width + pad * 2;
+    const bh = view.height + pad * 2;
 
-    if (this.blurCanvas.width !== view.width || this.blurCanvas.height !== view.height) {
-      this.blurCanvas.width = view.width;
-      this.blurCanvas.height = view.height;
+    if (this.blurCanvas.width !== bw || this.blurCanvas.height !== bh) {
+      this.blurCanvas.width = bw;
+      this.blurCanvas.height = bh;
     } else {
-      this.blurCtx.clearRect(0, 0, view.width, view.height);
+      this.blurCtx.clearRect(0, 0, bw, bh);
     }
     this.blurCtx.imageSmoothingEnabled = true;
     this.blurCtx.imageSmoothingQuality = 'high';
     if (blurPx >= 1) this.blurCtx.filter = `blur(${blurPx.toFixed(1)}px)`;
-    this.blurCtx.drawImage(small, 0, 0, drawW, drawH);
+    this.blurCtx.drawImage(small, pad, pad, drawW, drawH);
+    if (pad > 0) {
+      // Extend edge strips into the blur padding so screen edges stay solid.
+      this.blurCtx.drawImage(small, 0, 0, 1, small.height, 0, pad, pad, drawH);
+      this.blurCtx.drawImage(small, small.width - 1, 0, 1, small.height, pad + drawW, pad, pad, drawH);
+      this.blurCtx.drawImage(small, 0, 0, small.width, 1, pad, 0, drawW, pad);
+      this.blurCtx.drawImage(small, 0, small.height - 1, small.width, 1, pad, pad + drawH, drawW, pad);
+    }
     this.blurCtx.filter = 'none';
 
     ctx.save();
     ctx.clip(view.canadaLand, 'evenodd');
-    ctx.drawImage(this.blurCanvas, 0, 0);
+    ctx.drawImage(this.blurCanvas, pad, pad, view.width, view.height, 0, 0, view.width, view.height);
     ctx.restore();
 
     ctx.save();
     ctx.clip(view.usLand, 'evenodd');
-    ctx.drawImage(this.blurCanvas, 0, 0);
+    ctx.drawImage(this.blurCanvas, pad, pad, view.width, view.height, 0, 0, view.width, view.height);
     ctx.restore();
 
     if (view.zoom < 10) {
@@ -219,6 +230,10 @@ export class FieldCanvas {
       }
     }
 
+    // Dilate valid edge colors a few pixels into surrounding empty ocean cells
+    // so blurring never fades colors dark/transparent along coastlines.
+    dilateColors(out, cols, rows, 4);
+
     this.smallCtx.putImageData(this.imageData, 0, 0);
     return {
       canvas: this.smallCanvas,
@@ -241,4 +256,44 @@ function makeCanvas(pane: HTMLElement): HTMLCanvasElement {
   canvas.className = 'map-canvas field-canvas leaflet-zoom-animated is-hidden';
   pane.appendChild(canvas);
   return canvas;
+}
+
+/**
+ * Expand colored pixels outward into adjacent transparent pixels so Gaussian
+ * blurring produces full-strength color right up to clipped coastline edges.
+ */
+function dilateColors(data: Uint8ClampedArray, cols: number, rows: number, passes: number): void {
+  const copy = new Uint8ClampedArray(data.length);
+  for (let pass = 0; pass < passes; pass++) {
+    copy.set(data);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const o = (y * cols + x) * 4;
+        if (copy[o + 3] > 0) continue;
+        let r = 0, g = 0, b = 0, a = 0, n = 0;
+        if (x > 0) {
+          const l = o - 4;
+          if (copy[l + 3] > 0) { r += copy[l]; g += copy[l + 1]; b += copy[l + 2]; a += copy[l + 3]; n++; }
+        }
+        if (x < cols - 1) {
+          const ri = o + 4;
+          if (copy[ri + 3] > 0) { r += copy[ri]; g += copy[ri + 1]; b += copy[ri + 2]; a += copy[ri + 3]; n++; }
+        }
+        if (y > 0) {
+          const u = o - cols * 4;
+          if (copy[u + 3] > 0) { r += copy[u]; g += copy[u + 1]; b += copy[u + 2]; a += copy[u + 3]; n++; }
+        }
+        if (y < rows - 1) {
+          const d = o + cols * 4;
+          if (copy[d + 3] > 0) { r += copy[d]; g += copy[d + 1]; b += copy[d + 2]; a += copy[d + 3]; n++; }
+        }
+        if (n > 0) {
+          data[o] = Math.round(r / n);
+          data[o + 1] = Math.round(g / n);
+          data[o + 2] = Math.round(b / n);
+          data[o + 3] = Math.round(a / n);
+        }
+      }
+    }
+  }
 }
