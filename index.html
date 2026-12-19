@@ -47,7 +47,7 @@
           maxlength="120"
           placeholder="Search address, place, ZIP, or town…"
           autocomplete="off"
-          aria-label="Search US address, landmark, ZIP code, or town"
+          aria-label="Search US or Canadian address, landmark, postal/ZIP code, or town"
           aria-controls="search-results"
         />
         <button
@@ -391,7 +391,7 @@
               id="salt-guide-btn"
               class="salt-calc__chip-btn"
               type="button"
-              title="View NWS alerts and checklists for this area"
+              title="View NWS / Environment Canada alerts and checklists for this area"
             >
               Alerts
             </button>
@@ -408,8 +408,8 @@
               id="salt-county-btn"
               class="salt-calc__chip-btn"
               type="button"
-              aria-label="Use official county borders"
-              title="Load County-salted roads inside official US County borders"
+              aria-label="Use official county or regional borders"
+              title="Load regional/county roads inside official US or Canadian borders"
               hidden
             >
               County borders
@@ -480,7 +480,7 @@
               <span>Export Dispatch CSV</span>
             </button>
             <details class="salt-calc__procedure">
-              <summary><span class="m-plus" aria-hidden="true"></span>State DOT rules &amp; sources</summary>
+              <summary><span class="m-plus" aria-hidden="true"></span>DOT / TAC rules &amp; sources</summary>
               <dl class="salt-calc__proc-list">
                 <div><dt>Brine / pre-treat</dt><dd id="proc-brine"></dd></div>
                 <div><dt>Cold cutoff</dt><dd id="proc-cold"></dd></div>
@@ -526,7 +526,7 @@
           <h3 class="g-section">Day by day</h3>
           <div class="g-card g-days" id="guide-days" style="--i: 9"></div>
 
-          <h3 class="g-section">Official alerts <span class="g-muted">National Weather Service</span></h3>
+          <h3 class="g-section">Official alerts <span id="guide-alerts-source" class="g-muted">National Weather Service</span></h3>
           <div id="guide-alerts" class="g-alerts" aria-live="polite"></div>
           <p class="tier-key">
             <span class="tier tier--watch">Watch</span> get ready
@@ -656,7 +656,7 @@
         </ol>
 
         <p class="fineprint">
-          Planning estimate from open forecast &amp; terrain data (Open-Meteo, OpenStreetMap, OSRM, US Census, NWS). Always follow official warnings and field conditions.
+          Planning estimate from open forecast &amp; terrain data (Open-Meteo, OpenStreetMap, OSRM, US Census, Statistics Canada, NWS, Environment Canada). Always follow official warnings and field conditions.
         </p>
         <div class="welcome__footer">
           <button id="welcome-tour" class="action-btn" type="button">Take quick tour</button>
@@ -676,7 +676,7 @@
         <div class="boot-screen__progress" aria-hidden="true">
           <div id="boot-progress-bar" class="boot-screen__bar"></div>
         </div>
-        <p id="boot-status" class="boot-screen__status">Loading 48-hour US forecast…</p>
+        <p id="boot-status" class="boot-screen__status">Loading 48-hour US &amp; Canada forecast…</p>
       </div>
     </div>
 

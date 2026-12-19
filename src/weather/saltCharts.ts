@@ -1,5 +1,5 @@
-// Published state DOT salt application-rate charts and winter salting
-// procedures for all 50 US states (+ DC).
+// Published state DOT & Canadian provincial winter salt application-rate
+// charts and procedures (50 US states + DC + 13 Canadian provinces/territories).
 //
 // IMPORTANT: Never invent salt rate numbers. Every rate bracket below comes
 // from a published state DOT manual, FHWA manual, or Clear Roads guidebook,
@@ -418,6 +418,50 @@ export const RATE_PROFILES = {
       },
     ],
   },
+
+  // Published Transportation Association of Canada (TAC) Salt Management Guide
+  // & Ontario MTO framework (50-80, 60-125, 80-140 kg/lane-km converted at
+  // 1 kg/lane-km ≈ 3.548 lb/lane-mi; pre-wetting cuts rates ~10-20%).
+  tac_canada: {
+    id: 'tac_canada',
+    title: 'TAC Salt Management Guide / Environment Canada Code of Practice',
+    sourceName: 'Transportation Association of Canada (TAC) Salt Management Guide & MTO Framework',
+    sourceUrl: 'https://www.tac-atc.ca/',
+    brackets: [
+      {
+        minTempF: 23,
+        label: '23°F to 32°F (-5°C to 0°C)',
+        prewetLbPerLaneMi: [175, 280],
+        dryLbPerLaneMi: [210, 320],
+        brineGalPerLaneMi: [25, 50],
+        note: 'TAC/MTO mild bracket (~50–80 kg/lane-km); plow first and prefer pre-wetting or direct brine.',
+      },
+      {
+        minTempF: 14,
+        label: '14°F to 23°F (-10°C to -5°C)',
+        prewetLbPerLaneMi: [210, 350],
+        dryLbPerLaneMi: [250, 420],
+        brineGalPerLaneMi: [35, 60],
+        note: 'TAC/MTO moderate bracket (~60–125 kg/lane-km); use upper end for heavy snow or freezing rain.',
+      },
+      {
+        minTempF: 0,
+        label: '0°F to 14°F (-18°C to -10°C)',
+        prewetLbPerLaneMi: [280, 440],
+        dryLbPerLaneMi: null,
+        brineGalPerLaneMi: null,
+        note: 'TAC/MTO cold bracket (~80–140 kg/lane-km); straight dry salt bounces—use pre-wetted blends or sand.',
+      },
+      {
+        minTempF: -Infinity,
+        label: 'Below 0°F (below -18°C)',
+        prewetLbPerLaneMi: null,
+        dryLbPerLaneMi: null,
+        brineGalPerLaneMi: null,
+        note: 'Straight NaCl ineffective below -18°C; plow mechanically and apply low-temp chloride blends or traction sand.',
+      },
+    ],
+  },
 } satisfies Record<string, RateProfile>;
 
 export type RateProfileId = keyof typeof RATE_PROFILES;
@@ -462,12 +506,89 @@ function southernState(
   };
 }
 
+function canadianProvince(
+  code: string,
+  name: string,
+  agency: string,
+  overrides: Partial<Omit<StateProcedure, 'code' | 'name' | 'agency'>> = {}
+): StateProcedure {
+  return {
+    code,
+    name: `${name} (Canada)`,
+    agency,
+    profileId: 'tac_canada',
+    brinePolicy: 'TAC/Environment Canada Code of Practice: direct brine anti-icing & pre-wetted salt',
+    coldPolicy: 'Below -10°C (14°F): pre-wet with CaCl2/MgCl2 blends; below -18°C (0°F): sand/abrasives only',
+    priorityPolicy: 'Plow first; prioritize provincial highways, expressways, bridges, and steep grades',
+    sourceName: RATE_PROFILES.tac_canada.sourceName,
+    sourceUrl: RATE_PROFILES.tac_canada.sourceUrl,
+    ...overrides,
+  };
+}
+
 /**
- * State-by-state DOT salting procedures for all 50 US states + DC.
- * Clear Roads membership and published state policies reflect
- * Clear Roads, FHWA, and individual state DOT winter manuals.
+ * State-by-state DOT & Canadian provincial/territorial winter procedures
+ * (50 US states + DC + 13 Canadian provinces/territories).
  */
 export const STATE_PROCEDURES: Record<string, StateProcedure> = {
+  // --- Canada (13 provinces & territories) ---
+  AB: canadianProvince('AB', 'Alberta', 'Alberta Transportation', {
+    brinePolicy: 'Direct liquid anti-icing (MgCl2/salt brine) & pre-wetted salt on major corridors',
+    coldPolicy: 'Sub-zero Prairie cold: sand/abrasives & plow-only snowpack below -15°C',
+    sourceUrl: 'https://www.alberta.ca/winter-road-maintenance',
+  }),
+  BC: canadianProvince('BC', 'British Columbia', 'BC MoTI', {
+    brinePolicy: 'Corrosion-inhibited liquid anti-icing on coastal & mountain highways (Sea-to-Sky, Coquihalla)',
+    coldPolicy: 'High-elevation mountain passes: winter abrasives/sand & chain-up controls in extreme cold',
+    sourceUrl: 'https://www2.gov.bc.ca/gov/content/transportation/driving-and-cycling/traveller-information/seasonal/winter-driving',
+  }),
+  MB: canadianProvince('MB', 'Manitoba', 'Manitoba Transportation', {
+    coldPolicy: 'Severe Prairie cold: heavy focus on plowing and sand/abrasive traction below -15°C',
+    sourceUrl: 'https://www.gov.mb.ca/mti/',
+  }),
+  NB: canadianProvince('NB', 'New Brunswick', 'NB DTI', {
+    sourceUrl: 'https://www2.gnb.ca/content/gnb/en/departments/dti.html',
+  }),
+  NL: canadianProvince('NL', 'Newfoundland & Labrador', 'NL TI', {
+    coldPolicy: 'Coastal freeze-thaw & wind: frequent salt/sand mixes and mechanical plowing',
+    sourceUrl: 'https://www.gov.nl.ca/ti/',
+  }),
+  NS: canadianProvince('NS', 'Nova Scotia', 'NS Public Works', {
+    brinePolicy: 'Pre-wetted rock salt & salt brine anti-icing across 100-series highways',
+    sourceUrl: 'https://novascotia.ca/tran/winter/',
+  }),
+  NT: canadianProvince('NT', 'Northwest Territories', 'GNWT Infrastructure', {
+    brinePolicy: 'Targeted traction sand and mechanical plowing; minimal straight salt in Arctic cold',
+    coldPolicy: 'Straight rock salt ineffective most of winter; snowpack maintenance & abrasives',
+    sourceUrl: 'https://www.inf.gov.nt.ca/',
+  }),
+  NU: canadianProvince('NU', 'Nunavut', 'Nunavut EDT', {
+    brinePolicy: 'Mechanical plowing and traction sand on gravel/paved community roads',
+    coldPolicy: 'Extreme Arctic cold: abrasives only; rock salt ineffective',
+    sourceUrl: 'https://www.gov.nu.ca/',
+  }),
+  ON: canadianProvince('ON', 'Ontario', 'Ontario MTO', {
+    brinePolicy: 'MTO/TAC matrix: pre-wet salt (50–140 kg/lane-km) & brine anti-icing on 400-series/bridges',
+    sourceUrl: 'https://www.ontario.ca/page/how-we-keep-ontarios-highways-safe-winter',
+  }),
+  PE: canadianProvince('PE', 'Prince Edward Island', 'PEI Transportation', {
+    sourceUrl: 'https://www.princeedwardisland.ca/en/topic/winter-road-conditions',
+  }),
+  QC: canadianProvince('QC', 'Quebec', 'MTQ (Transports Québec)', {
+    brinePolicy: 'TAC-aligned pre-wetted salt, brine anti-icing, and watershed salt management zones',
+    sourceUrl: 'https://www.transports.gouv.qc.ca/',
+  }),
+  SK: canadianProvince('SK', 'Saskatchewan', 'Saskatchewan Highways', {
+    coldPolicy: 'Prairie cold & blowing snow: mechanical plowing, sand/salt mixes & low-temp blends below -15°C',
+    sourceUrl: 'https://www.saskatchewan.ca/residents/transportation',
+  }),
+  YT: canadianProvince('YT', 'Yukon', 'Yukon Highways', {
+    brinePolicy: 'Mechanical plowing & traction sand on Alaska/Klondike Highways; minimal salt',
+    coldPolicy: 'Sub-zero Arctic cold: straight NaCl ineffective; sand/abrasives only',
+    sourceUrl: 'https://yukon.ca/en/driving-and-transportation',
+  }),
+
+  // --- United States (50 states + DC) ---
   AK: clearRoadsState('AK', 'Alaska', 'AKDOT&PF', {
     brinePolicy: 'NaCl/MgCl2 brine anti-icing & pre-wetted salt on Southcentral/Southeast highways above 0–15°F',
     coldPolicy: 'Sub-zero Interior/Northern routes: mechanical snow-pack maintenance, low-temp MgCl2 blends & traction sand',

@@ -3,7 +3,7 @@
 
 import L from 'leaflet';
 import type { Position } from 'geojson';
-import { landRings, stateBorderLines } from '../geo/usLand';
+import { canadaLandRings, stateBorderLines, usLandRings } from '../geo/usLand';
 
 export interface ViewGeometry {
   width: number; // CSS pixels
@@ -14,8 +14,10 @@ export interface ViewGeometry {
   nw: L.LatLng; // geographic top-left corner (for smooth zoom animation)
   lons: Float64Array; // longitude of each pixel column
   lats: Float64Array; // latitude of each pixel row
-  land: Path2D; // lower-48 outline in screen pixels
-  borders: Path2D; // state borders in screen pixels
+  usLand: Path2D; // 50 US states outline in screen pixels
+  canadaLand: Path2D; // 13 Canadian provinces/territories outline in screen pixels
+  land: Path2D; // combined outline for coastline stroking
+  borders: Path2D; // state & province borders in screen pixels
   landMask: Uint8Array; // 1 where there's land, on a grid every MASK_STEP px
   maskCols: number;
   landFraction: number; // share of the screen that is land (0..1)
@@ -41,11 +43,16 @@ export function computeView(map: L.Map): ViewGeometry {
   for (let y = 0; y < height; y++) lats[y] = map.containerPointToLatLng([0, y + 0.5]).lat;
 
   const project = (p: Position) => map.latLngToContainerPoint([p[1], p[0]]);
-  const land = tracePath(landRings, project, true);
+  const usLand = tracePath(usLandRings, project, true);
+  const canadaLand = tracePath(canadaLandRings, project, true);
+  const land = new Path2D();
+  land.addPath(usLand);
+  land.addPath(canadaLand);
   const borders = tracePath(stateBorderLines, project, false);
 
   // Small black/white picture of where land is, for quick "is this pixel
-  // on land?" checks in the snow animation.
+  // on land?" checks in the snow animation. Filling US and Canada separately
+  // prevents evenodd overlap holes along the shared border.
   const maskCols = Math.ceil(width / MASK_STEP);
   const maskRows = Math.ceil(height / MASK_STEP);
   if (!maskCanvas || !maskCtx) {
@@ -60,7 +67,8 @@ export function computeView(map: L.Map): ViewGeometry {
     maskCtx.clearRect(0, 0, maskCols, maskRows);
   }
   maskCtx.scale(1 / MASK_STEP, 1 / MASK_STEP);
-  maskCtx.fill(land, 'evenodd');
+  maskCtx.fill(usLand, 'evenodd');
+  maskCtx.fill(canadaLand, 'evenodd');
   const pixels = maskCtx.getImageData(0, 0, maskCols, maskRows).data;
   const landMask = new Uint8Array(maskCols * maskRows);
   let landCount = 0;
@@ -80,6 +88,8 @@ export function computeView(map: L.Map): ViewGeometry {
     nw: map.containerPointToLatLng([0, 0]),
     lons,
     lats,
+    usLand,
+    canadaLand,
     land,
     borders,
     landMask,

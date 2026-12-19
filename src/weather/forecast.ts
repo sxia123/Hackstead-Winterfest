@@ -1,7 +1,7 @@
-// Hourly forecast for all 50 US states (+ DC) on 3 coarse regional grids
-// (CONUS, Alaska, Hawaii) from Open-Meteo (~215 land points in 1 request),
-// with automatic fallback to MET Norway Locationforecast if Open-Meteo is
-// rate-limited or unreachable. Cached in localStorage for an hour.
+// Hourly forecast for all 50 US states (+ DC) and all 13 Canadian provinces
+// & territories on coarse regional grids from Open-Meteo (2 small batched
+// requests), with automatic fallback to MET Norway Locationforecast if
+// Open-Meteo is rate-limited or unreachable. Cached in localStorage for 1 hour.
 
 import { isOnLand, normalizeUsLon } from '../geo/usLand';
 import {
@@ -13,7 +13,7 @@ import {
 import type { MetNoSeries } from './metNo';
 import { iceRiskScore } from './risk';
 
-export type RegionId = 'conus' | 'alaska' | 'hawaii';
+export type RegionId = 'canada_north' | 'canada_south' | 'alaska' | 'conus' | 'hawaii';
 
 export interface GridRegion {
   id: RegionId;
@@ -49,16 +49,20 @@ function makeRegion(
   };
 }
 
+// Ordered coarsest -> finest so fieldCanvas draws higher-resolution grids on
+// top along the US-Canada border.
 export const FORECAST_REGIONS: GridRegion[] = [
-  makeRegion('conus', 24, 50, -125, -65, 2.0, 2.5),
+  makeRegion('canada_north', 60, 76, -140, -60, 4.0, 8.0),
+  makeRegion('canada_south', 42, 60, -140, -52, 3.0, 4.0),
   makeRegion('alaska', 51, 71, -180, -130, 2.5, 5.0),
+  makeRegion('conus', 24, 50, -125, -65, 2.0, 2.5),
   makeRegion('hawaii', 18.4, 22.6, -160.8, -154.2, 0.7, 0.825),
 ];
 
 const FORECAST_HOURS = 48;
-const CACHE_KEY = 'forecast-grid-v6';
+const CACHE_KEY = 'forecast-grid-v7';
 const CACHE_MAX_AGE_MS = 60 * 60 * 1000;
-const POINTS_PER_REQUEST = 300;
+const POINTS_PER_REQUEST = 200;
 
 const FREEZING_CODES = new Set([56, 57, 66, 67]);
 
@@ -521,13 +525,20 @@ function writeCache(data: CachedForecast): void {
 
 export function regionForPoint(fc: Forecast, lat: number, lon: number): RegionGridData | null {
   const nLon = normalizeUsLon(lon);
+  let best: RegionGridData | null = null;
+  let bestCellArea = Infinity;
   for (const r of fc.regions) {
     const reg = r.region;
-    if (lat >= reg.latMin && lat <= reg.latMax && nLon >= reg.lonMin && nLon <= reg.lonMax) {
-      return r;
+    if (lat < reg.latMin || lat > reg.latMax || nLon < reg.lonMin || nLon > reg.lonMax) continue;
+    const area = reg.dLat * reg.dLon;
+    if (area >= bestCellArea) continue;
+    const probe = sampleRegionGrid(r.tempF[0], reg, lat, nLon);
+    if (probe === probe) {
+      best = r;
+      bestCellArea = area;
     }
   }
-  return null;
+  return best;
 }
 
 export function blendHours(

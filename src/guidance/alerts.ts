@@ -1,10 +1,9 @@
-// Official watches, warnings and advisories from the National Weather
-// Service (NWS) for one spot. Free, no key, US only.
-// API docs: https://www.weather.gov/documentation/services-web-api
-//
-// Browsers send their own User-Agent header (we can't change it from a web
-// page), which NWS accepts. Results are kept for 10 minutes so tapping
-// around doesn't flood their servers.
+// Official watches, warnings and advisories:
+//   - US: National Weather Service (api.weather.gov)
+//   - Canada: Environment and Climate Change Canada (api.weather.gc.ca)
+// Free, no key. Results are cached for 10 minutes.
+
+import { isInCanada } from '../geo/usLand';
 
 /**
  * How urgent an alert is, from the last word of its name
@@ -81,10 +80,106 @@ interface NwsFeature {
   };
 }
 
+interface EcccFeature {
+  properties: {
+    alert_type?: string | null;
+    alert_name_en?: string | null;
+    alert_short_name_en?: string | null;
+    alert_text_en?: string | null;
+    feature_name_en?: string | null;
+    province?: string | null;
+    status_en?: string | null;
+    risk_colour_en?: string | null;
+    expiration_datetime?: string | null;
+    event_end_datetime?: string | null;
+  };
+}
+
+function ecccTier(alertType: string, event: string): AlertTier {
+  const t = alertType.toLowerCase();
+  if (t.includes('warning') || t.includes('emergency')) return 'warning';
+  if (t.includes('watch')) return 'watch';
+  if (t.includes('advisory')) return 'advisory';
+  return alertTier(event);
+}
+
+function ecccSeverity(tier: AlertTier, riskColour: string | null | undefined): string {
+  const c = (riskColour ?? '').toLowerCase();
+  if (c === 'red') return 'Extreme';
+  if (c === 'orange' || tier === 'warning') return 'Severe';
+  if (c === 'yellow' || tier === 'watch') return 'Moderate';
+  return 'Minor';
+}
+
+function titleCase(text: string): string {
+  return text.replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function shortEcccInstruction(text: string | null | undefined): string {
+  if (!text) return '';
+  const paragraphs = text
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  if (paragraphs.length === 0) return '';
+  // Skip boilerplate "Please continue to monitor..." footer lines.
+  const useful = paragraphs.find((p) => !/^please continue to monitor/i.test(p)) ?? paragraphs[0];
+  return useful;
+}
+
+async function fetchCanadaAlerts(lat: number, lon: number): Promise<Alert[]> {
+  const pad = 0.05;
+  const bbox = `${(lon - pad).toFixed(3)},${(lat - pad).toFixed(3)},${(lon + pad).toFixed(3)},${(lat + pad).toFixed(3)}`;
+  const url = `https://api.weather.gc.ca/collections/weather-alerts/items?f=json&limit=10&bbox=${bbox}`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!response.ok) throw new Error(`Environment Canada returned ${response.status}`);
+  const json: { features?: EcccFeature[] } = await response.json();
+
+  const seen = new Set<string>();
+  const alerts: Alert[] = [];
+
+  for (const feat of json.features ?? []) {
+    const p = feat.properties;
+    if (!p || p.status_en?.toLowerCase() === 'ended') continue;
+    const rawName = p.alert_name_en?.trim() || p.alert_short_name_en?.trim();
+    if (!rawName) continue;
+    const event = titleCase(rawName);
+    const areaDesc = p.feature_name_en?.trim() || p.province?.trim() || 'Canada';
+    const dedupeKey = `${event.toLowerCase()}|${areaDesc.toLowerCase()}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const tier = ecccTier(p.alert_type ?? '', event);
+    const endsRaw = p.event_end_datetime || p.expiration_datetime;
+    alerts.push({
+      event,
+      tier,
+      winter: isWinterAlert(event),
+      headline: `${event} — ${areaDesc}`,
+      severity: ecccSeverity(tier, p.risk_colour_en),
+      ends: endsRaw ? new Date(endsRaw) : null,
+      instruction: shortEcccInstruction(p.alert_text_en),
+      areaDesc,
+    });
+  }
+
+  return alerts.sort(
+    (a, b) =>
+      TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier) ||
+      Number(b.winter) - Number(a.winter)
+  );
+}
+
 export async function fetchAlerts(lat: number, lon: number): Promise<Alert[]> {
-  const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+  const key = `${isInCanada(lat, lon) ? 'CA' : 'US'}:${lat.toFixed(2)},${lon.toFixed(2)}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.alerts;
+
+  if (isInCanada(lat, lon)) {
+    const alerts = await fetchCanadaAlerts(lat, lon);
+    cache.set(key, { at: Date.now(), alerts });
+    return alerts;
+  }
 
   const response = await fetch(`https://api.weather.gov/alerts/active?point=${key}`, {
     headers: { Accept: 'application/geo+json' },
@@ -117,4 +212,9 @@ export async function fetchAlerts(lat: number, lon: number): Promise<Alert[]> {
 /** Link to the NWS forecast page for a spot, which lists alerts in full. */
 export function nwsPageUrl(lat: number, lon: number): string {
   return `https://forecast.weather.gov/MapClick.php?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`;
+}
+
+/** Link to Environment and Climate Change Canada's official weather alerts. */
+export function ecccAlertsUrl(): string {
+  return 'https://weather.gc.ca/warnings/index_e.html';
 }

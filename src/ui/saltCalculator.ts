@@ -273,7 +273,7 @@ export function showSaltCalculator(
 
   if (summary.roadScope === 'county') {
     scopeNoteEl.textContent =
-      `Showing County Routes & secondary/tertiary collectors (${summary.excludedByScopeCount} State DOT & local streets hidden).`;
+      `Showing county/regional routes & collectors (${summary.excludedByScopeCount} highway & local streets hidden).`;
     scopeNoteEl.hidden = false;
   } else if (audience === 'crew') {
     scopeNoteEl.textContent =

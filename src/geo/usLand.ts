@@ -1,13 +1,16 @@
-// The shape of all 50 US states (+ DC), used to keep weather colors and wind
-// animation on US land only (no oceans, no Canada/Mexico).
+// The shape of all 50 US states (+ DC) and all 13 Canadian provinces &
+// territories, used to keep weather colors and snow animation on land only
+// (no oceans, no Mexico).
 //
-// Data: "us-atlas" (US Census Bureau cartographic boundaries, 1:10 million),
-// in TopoJSON format. topojson-client turns it into normal GeoJSON shapes.
+// Data:
+//   - US: "us-atlas" (US Census Bureau cartographic boundaries, 1:10 million)
+//   - Canada: simplified Natural Earth / provincial boundaries (13 provinces/territories)
 
 import { feature, merge, mesh } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import type { Position } from 'geojson';
 import statesTopology from 'us-atlas/states-10m.json' with { type: 'json' };
+import canadaProvincesData from './canadaProvinces.json' with { type: 'json' };
 
 type StatesTopology = Topology<{
   states: GeometryCollection<{ name: string }>;
@@ -30,34 +33,51 @@ function normalizeRings(rings: Position[][]): Position[][] {
 
 const usStates = topology.objects.states.geometries.filter((g) => isUsState(g.id));
 
+interface CanadaProvinceJson {
+  code: string;
+  name: string;
+  rings: Position[][];
+}
+
+const canadaProvinces = canadaProvincesData as CanadaProvinceJson[];
+
 /** Every ring (outline) of all 50 US states (+ DC), as [lon, lat] points. */
-export const landRings: Position[][] = normalizeRings(
+export const usLandRings: Position[][] = normalizeRings(
   merge(topology, usStates as Parameters<typeof merge>[1]).coordinates.flat()
 );
 
-/** Lines along borders shared by two US states. */
-export const stateBorderLines: Position[][] = normalizeRings(
-  mesh(
-    topology,
-    topology.objects.states,
-    (a, b) => a !== b && isUsState(a.id) && isUsState(b.id)
-  ).coordinates
-);
+/** Every ring of all 13 Canadian provinces & territories, as [lon, lat] points. */
+export const canadaLandRings: Position[][] = canadaProvinces.flatMap((p) => p.rings);
 
-/** Bounding box of the contiguous lower 48 states, used for initial startup framing. */
+/** Combined US + Canada land rings (keep separate paths when clipping with evenodd!). */
+export const landRings: Position[][] = [...usLandRings, ...canadaLandRings];
+
+/** Lines along borders shared by two US states, plus Canadian provincial outlines. */
+export const stateBorderLines: Position[][] = [
+  ...normalizeRings(
+    mesh(
+      topology,
+      topology.objects.states,
+      (a, b) => a !== b && isUsState(a.id) && isUsState(b.id)
+    ).coordinates
+  ),
+  ...canadaLandRings,
+];
+
+/** Bounding box framing the lower 48 US states & populated southern Canada on startup. */
 export const CONUS_BOUNDS = {
   south: 24.4,
-  west: -124.9,
-  north: 49.5,
-  east: -66.9,
+  west: -125.5,
+  north: 51.8,
+  east: -63.0,
 };
 
-/** Combined pan/zoom bounds covering all 50 US states (Hawaii, Alaska, CONUS). */
+/** Combined pan/zoom bounds covering all 50 US states + all 13 Canadian provinces/territories. */
 export const US_ALL_BOUNDS = {
   south: 15.5,
   west: -188.5,
-  north: 73.5,
-  east: -64.0,
+  north: 83.2,
+  east: -52.0,
 };
 
 interface RingBox {
@@ -99,13 +119,28 @@ function pointInRings(lat: number, lon: number, rings: Position[][], boxes: Ring
   return inside;
 }
 
-const ringBoxes = landRings.map(computeRingBox);
+const usRingBoxes = usLandRings.map(computeRingBox);
+const canadaRingBoxes = canadaLandRings.map(computeRingBox);
+
+/** Is this point on US state land (all 50 states + DC)? */
+export function isInUs(lat: number, lon: number): boolean {
+  return pointInRings(lat, normalizeUsLon(lon), usLandRings, usRingBoxes);
+}
+
+/** Is this point on Canadian land (all 13 provinces & territories)? */
+export function isInCanada(lat: number, lon: number): boolean {
+  return pointInRings(lat, normalizeUsLon(lon), canadaLandRings, canadaRingBoxes);
+}
 
 /**
- * Is this point on US state land (all 50 states + DC)?
+ * Is this point on covered US or Canadian land (50 states + DC + 13 provinces/territories)?
  */
 export function isOnLand(lat: number, lon: number): boolean {
-  return pointInRings(lat, normalizeUsLon(lon), landRings, ringBoxes);
+  const nLon = normalizeUsLon(lon);
+  return (
+    pointInRings(lat, nLon, usLandRings, usRingBoxes) ||
+    pointInRings(lat, nLon, canadaLandRings, canadaRingBoxes)
+  );
 }
 
 // US Census FIPS codes for all 50 states + DC.
@@ -152,10 +187,20 @@ const statePolygons: StatePolygon[] = (() => {
     };
     out.push({ code, rings, boxes, bounds });
   }
+  for (const prov of canadaProvinces) {
+    const boxes = prov.rings.map(computeRingBox);
+    const bounds: RingBox = {
+      minLon: Math.min(...boxes.map((b) => b.minLon)),
+      maxLon: Math.max(...boxes.map((b) => b.maxLon)),
+      minLat: Math.min(...boxes.map((b) => b.minLat)),
+      maxLat: Math.max(...boxes.map((b) => b.maxLat)),
+    };
+    out.push({ code: prov.code, rings: prov.rings, boxes, bounds });
+  }
   return out;
 })();
 
-/** Return the 2-letter US state code (e.g. 'NY', 'AK', 'HI') for a point, or null if outside. */
+/** Return the 2-letter US state or Canadian province/territory code for a point, or null if outside. */
 export function stateCodeAt(lat: number, lon: number): string | null {
   const nLon = normalizeUsLon(lon);
   for (const state of statePolygons) {

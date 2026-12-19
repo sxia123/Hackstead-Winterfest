@@ -6,7 +6,7 @@
 // Bureau's address lookup (/api/census-geocode), since OSM often lacks house
 // numbers while Census covers nearly every US street address. Exact matches go first.
 
-import { US_ALL_BOUNDS, isOnLand } from '../geo/usLand';
+import { US_ALL_BOUNDS, isInCanada, isOnLand } from '../geo/usLand';
 import { escapeHtml } from '../map/roadsLayer';
 import { RateLimitError, consumeQuota, dedupeInflight, sanitizeSearchQuery } from './antiSpam';
 import { getElement } from './dom';
@@ -15,7 +15,7 @@ import type { IconName } from './icons';
 import type { HomePlace } from './mode';
 import { addClearButton, shake } from './motion';
 
-const US_SEARCH_BBOX = '-179.9,18.5,-66.5,71.5';
+const SEARCH_BBOX = '-179.9,18.5,-52.0,83.2';
 const RECENT_KEY = 'recent-searches-v1';
 const MAX_RECENT = 5;
 const DEBOUNCE_MS = 120;
@@ -152,6 +152,22 @@ const US_STATE_ABBR: Record<string, string> = {
   'West Virginia': 'WV',
   Wisconsin: 'WI',
   Wyoming: 'WY',
+  // Canada (provinces & territories)
+  Alberta: 'AB',
+  'British Columbia': 'BC',
+  Manitoba: 'MB',
+  'New Brunswick': 'NB',
+  'Newfoundland and Labrador': 'NL',
+  'Northwest Territories': 'NT',
+  'Nova Scotia': 'NS',
+  Nunavut: 'NU',
+  Ontario: 'ON',
+  'Prince Edward Island': 'PE',
+  Quebec: 'QC',
+  Québec: 'QC',
+  Saskatchewan: 'SK',
+  Yukon: 'YT',
+  'Yukon Territory': 'YT',
 };
 
 const STATE_SUFFIX_RE = new RegExp(
@@ -584,9 +600,9 @@ export async function geocodeUsPlaces(
   consumeQuota('search');
 
   return dedupeInflight(`geo:${key}`, async () => {
-    // Ask US Census in parallel with Photon for street addresses; Census covers
-    // nearly every US house number even when OpenStreetMap hasn't mapped it yet.
-    const censusRequest = looksLikeStreetAddress(trimmed)
+    // Ask US Census in parallel with Photon for US street addresses; skip
+    // queries that look Canadian (postal code or province name/code).
+    const censusRequest = looksLikeStreetAddress(trimmed) && !looksCanadianQuery(trimmed)
       ? queryCensus(trimmed, signal).catch(() => [] as Place[])
       : Promise.resolve([] as Place[]);
 
@@ -615,6 +631,13 @@ export async function geocodeUsPlaces(
 /** "12 Oak St", "71 E Main St" or "12B Main Street": a house number, then a word. */
 function looksLikeStreetAddress(query: string): boolean {
   return /^\d+[a-z]?(-\d+)?\s+[a-z]/i.test(query);
+}
+
+const CANADA_QUERY_RE =
+  /\b([A-Za-z]\d[A-Za-z]\s?\d[A-Za-z]\d|ON|QC|BC|AB|MB|SK|NS|NB|NL|PE|NT|YT|NU|Ontario|Quebec|Qu[eé]bec|British Columbia|Alberta|Manitoba|Saskatchewan|Nova Scotia|New Brunswick|Newfoundland|Prince Edward Island|Yukon|Nunavut|Northwest Territories)\b/i;
+
+function looksCanadianQuery(query: string): boolean {
+  return CANADA_QUERY_RE.test(query);
 }
 
 /** Look up an exact US street address with the Census Bureau (free, no key). */
@@ -715,7 +738,10 @@ export async function reverseNearestTown(lat: number, lon: number): Promise<stri
       if (res.ok) {
         const json: PhotonResponse = await res.json();
         const feat = json.features?.find(
-          (f) => !f.properties?.countrycode || f.properties.countrycode === 'US'
+          (f) =>
+            !f.properties?.countrycode ||
+            f.properties.countrycode === 'US' ||
+            f.properties.countrycode === 'CA'
         );
         const p = feat?.properties;
         const town = p?.name?.trim() || p?.city || p?.town || p?.village || p?.locality;
@@ -725,10 +751,10 @@ export async function reverseNearestTown(lat: number, lon: number): Promise<stri
         }
       }
     } catch {
-      // Fall through to NWS relativeLocation below.
+      // Fall through to NWS relativeLocation below (US only).
     }
 
-    if (!label) {
+    if (!label && !isInCanada(lat, lon)) {
       try {
         const res = await fetch(
           `https://api.weather.gov/points/${lat.toFixed(4)},${lon.toFixed(4)}`,
@@ -766,7 +792,7 @@ async function queryPhoton(
     q: query,
     limit: '10',
     lang: 'en',
-    bbox: US_SEARCH_BBOX,
+    bbox: SEARCH_BBOX,
   });
   if (shouldUseLocalBias(query, bias) && bias) {
     params.set('lat', bias.lat.toFixed(4));
@@ -785,7 +811,8 @@ async function queryPhoton(
   }
   const json: PhotonResponse = await res.json();
 
-  const isZipQuery = /^\d{5}$/.test(query);
+  const isZipQuery =
+    /^\d{5}$/.test(query) || /^[A-Za-z]\d[A-Za-z]\s?\d[A-Za-z]\d$/.test(query);
   const out: Place[] = [];
   const seenLabels = new Set<string>();
 
@@ -794,7 +821,7 @@ async function queryPhoton(
     const props = feat.properties;
     if (!coords || !props) continue;
     const [lon, lat] = coords;
-    if (props.countrycode && props.countrycode !== 'US') continue;
+    if (props.countrycode && props.countrycode !== 'US' && props.countrycode !== 'CA') continue;
     if (
       lat < US_ALL_BOUNDS.south ||
       lat > US_ALL_BOUNDS.north ||
@@ -892,9 +919,8 @@ async function queryOpenMeteoFallback(query: string, signal?: AbortSignal): Prom
   const cityOnly = query.split(',')[0].trim();
   const params = new URLSearchParams({
     name: cityOnly || query,
-    count: '6',
+    count: '10',
     language: 'en',
-    countryCode: 'US',
     format: 'json',
   });
   const response = await fetch(`${OPEN_METEO_GEOCODE}?${params}`, {

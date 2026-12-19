@@ -1,16 +1,62 @@
-// Automatic US town & city border lookup using the free US Census TIGERweb
-// REST API (Incorporated Places, Census Designated Places, County Subdivisions).
-// Converts the returned rings into Leaflet polygons and supports fast
-// point-in-polygon filtering so road salt totals match the town's borders.
+// Automatic town/city & county/region border lookup:
+//   - US: US Census TIGERweb REST API (Places, County Subdivisions, Counties)
+//   - Canada: Statistics Canada Cartographic Boundary Files (CSD municipalities,
+//     CD counties / regional municipalities / MRCs / regional districts)
+// Converts returned rings into Leaflet polygons and supports fast
+// point-in-polygon filtering so road salt totals match official borders.
 
 import { FULL_AREA_LIMITS } from '../roads';
 import type { BoundingBox, Road } from '../roads';
+import { isInCanada } from './usLand';
 
 const TIGERWEB_IDENTIFY =
   'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Places_CouSub_ConCity_SubMCD/MapServer/identify';
 const TIGERWEB_COUNTY_IDENTIFY =
   'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/identify';
+const STATCAN_CSD_QUERY =
+  'https://geo.statcan.gc.ca/geo_wa/rest/services/2021/Cartographic_boundary_files/MapServer/9/query';
+const STATCAN_CD_QUERY =
+  'https://geo.statcan.gc.ca/geo_wa/rest/services/2021/Cartographic_boundary_files/MapServer/4/query';
 const TIMEOUT_MS = 10000;
+
+interface StatCanFeature {
+  attributes?: {
+    CSDNAME?: string;
+    CSDTYPE?: string;
+    CDNAME?: string;
+    CDTYPE?: string;
+  };
+  geometry?: {
+    rings?: [number, number][][];
+  };
+}
+
+const STATCAN_CSD_LABEL: Record<string, string> = {
+  C: 'city',
+  CY: 'city',
+  T: 'town',
+  VL: 'village',
+  TP: 'township',
+  MU: 'municipality',
+  MD: 'district',
+  DM: 'district municipality',
+  RM: 'rural municipality',
+  V: 'ville',
+  M: 'municipalité',
+  CT: 'canton',
+  S: 'subdivision',
+};
+
+const STATCAN_CD_LABEL: Record<string, string> = {
+  CTY: 'County',
+  RM: 'Regional Municipality',
+  MRC: 'MRC',
+  RD: 'Regional District',
+  DIS: 'District',
+  CDR: 'Region',
+  T: 'Territory',
+  REG: 'Region',
+};
 
 interface RingBox {
   minLon: number;
@@ -43,10 +89,16 @@ interface TigerResult {
 const townCache: TownBoundary[] = [];
 const countyCache: TownBoundary[] = [];
 
-/** Look up the municipal / town border polygon containing (lat, lon). */
+/** Look up the official municipal / town border polygon containing (lat, lon) in US or Canada. */
 export async function fetchTownBoundary(lat: number, lon: number): Promise<TownBoundary | null> {
   const hit = townCache.find((t) => t.contains(lat, lon));
   if (hit) return hit;
+
+  if (isInCanada(lat, lon)) {
+    const boundary = await fetchStatCanBoundary(lat, lon, 'town');
+    if (boundary) townCache.push(boundary);
+    return boundary;
+  }
 
   const params = new URLSearchParams({
     geometry: `${lon},${lat}`,
@@ -82,10 +134,16 @@ export async function fetchTownBoundary(lat: number, lon: number): Promise<TownB
   return boundary;
 }
 
-/** Look up the official US County / Parish / Borough polygon containing (lat, lon). */
+/** Look up the official County / Regional Municipality / Census Division border in US or Canada. */
 export async function fetchCountyBoundary(lat: number, lon: number): Promise<TownBoundary | null> {
   const hit = countyCache.find((c) => c.contains(lat, lon));
   if (hit) return hit;
+
+  if (isInCanada(lat, lon)) {
+    const boundary = await fetchStatCanBoundary(lat, lon, 'county');
+    if (boundary) countyCache.push(boundary);
+    return boundary;
+  }
 
   const params = new URLSearchParams({
     geometry: `${lon},${lat}`,
@@ -134,6 +192,59 @@ export function filterRoadsInBoundary(roads: Road[], boundary: TownBoundary): Ro
       boundary.contains(last[0], last[1])
     );
   });
+}
+
+async function fetchStatCanBoundary(
+  lat: number,
+  lon: number,
+  kind: 'town' | 'county'
+): Promise<TownBoundary | null> {
+  const url = kind === 'town' ? STATCAN_CSD_QUERY : STATCAN_CD_QUERY;
+  const outFields = kind === 'town' ? 'CSDNAME,CSDTYPE' : 'CDNAME,CDTYPE';
+  const params = new URLSearchParams({
+    geometry: `${lon},${lat}`,
+    geometryType: 'esriGeometryPoint',
+    inSR: '4326',
+    outSR: '4326',
+    spatialRel: 'esriSpatialRelIntersects',
+    outFields,
+    maxAllowableOffset: kind === 'town' ? '0.0005' : '0.001',
+    returnGeometry: 'true',
+    f: 'json',
+  });
+
+  const res = await fetch(`${url}?${params}`, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`Statistics Canada returned ${res.status}`);
+
+  const json: { features?: StatCanFeature[] } = await res.json();
+  const feat = json.features?.find(
+    (f) => Array.isArray(f.geometry?.rings) && f.geometry.rings.length > 0
+  );
+  if (!feat) return null;
+
+  const attrs = feat.attributes ?? {};
+  const name =
+    kind === 'town'
+      ? formatStatCanName(attrs.CSDNAME, attrs.CSDTYPE, STATCAN_CSD_LABEL, 'Municipality')
+      : formatStatCanName(attrs.CDNAME, attrs.CDTYPE, STATCAN_CD_LABEL, 'Region');
+
+  return buildTownBoundary(name, kind, feat.geometry!.rings!);
+}
+
+function formatStatCanName(
+  rawName: string | undefined,
+  rawType: string | undefined,
+  labels: Record<string, string>,
+  fallback: string
+): string {
+  const base = rawName?.trim() || fallback;
+  if (!rawType) return base;
+  const suffix = labels[rawType.trim().toUpperCase()];
+  if (!suffix) return base;
+  if (base.toLowerCase().includes(suffix.toLowerCase())) return base;
+  return `${base} ${suffix}`;
 }
 
 function pickBestBoundary(candidates: TigerResult[]): TigerResult {

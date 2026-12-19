@@ -19,8 +19,8 @@ const STEPS: TutorialStep[] = [
   {
     title: 'Welcome to WARP',
     body:
-      'Winter Alerts & Road Planner shows which US roads are most likely to ice over ' +
-      'in the next 48 hours, checks commute routes, and estimates DOT salt needs when zoomed in. ' +
+      'Winter Alerts & Road Planner shows which US and Canadian roads are most likely to ice over ' +
+      'in the next 48 hours, checks commute routes, and estimates DOT/TAC salt needs when zoomed in. ' +
       'Take a quick 30-second tour to learn the controls.',
     legend: true,
     primaryLabel: 'Start quick tour',
@@ -28,7 +28,7 @@ const STEPS: TutorialStep[] = [
   {
     title: 'Find any address, ZIP, or town',
     body:
-      'Search a US address, landmark, ZIP code, or town to fly straight there — ' +
+      'Search a US or Canadian address, landmark, postal/ZIP code, or town to fly straight there — ' +
       'or tap the crosshair button to jump to your current location.',
     target: '.search',
     pad: 8,

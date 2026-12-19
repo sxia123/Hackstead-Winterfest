@@ -63,6 +63,30 @@ export const DEMO_PRESETS: DemoPreset[] = [
     lon: -157.8583,
     zoom: 11.5,
   },
+  {
+    id: 'toronto',
+    name: 'Toronto, Ontario',
+    subtitle: 'Canada · Lake Ontario & MTO/TAC salt matrix',
+    lat: 43.6532,
+    lon: -79.3832,
+    zoom: 11.5,
+  },
+  {
+    id: 'montreal',
+    name: 'Montreal, Quebec',
+    subtitle: 'Canada · Island bridges & MTQ winter ops',
+    lat: 45.5017,
+    lon: -73.5673,
+    zoom: 11.5,
+  },
+  {
+    id: 'calgary',
+    name: 'Calgary, Alberta',
+    subtitle: 'Canada · Foothills freeze-thaw & extreme cold',
+    lat: 51.0447,
+    lon: -114.0719,
+    zoom: 11.5,
+  },
 ];
 
 export interface SpotConditionBadge {

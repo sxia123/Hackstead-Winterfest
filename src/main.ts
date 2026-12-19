@@ -133,7 +133,7 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution:
     '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · ' +
     'Weather <a href="https://open-meteo.com/">Open-Meteo</a> · ' +
-    'Borders US Census Bureau',
+    'Borders US Census &amp; StatCan',
 }).addTo(map);
 
 map.createPane('fieldPane').style.zIndex = '350';
@@ -416,7 +416,7 @@ map.on('click', (event: L.LeafletMouseEvent) => {
 
 function pickPoint(name: string, latlng: L.LatLng, resolveTown = false): void {
   if (!isOnLand(latlng.lat, latlng.lng)) {
-    showToast('This planner covers land across all 50 US states.', { durationMs: 3500 });
+    showToast('This planner covers land across the US and Canada.', { durationMs: 3500 });
     return;
   }
   commute.close();
@@ -1101,12 +1101,12 @@ async function loadFullCounty(lat: number, lon: number): Promise<void> {
   const token = ++roadLoadToken;
   state.loadingRoads = true;
   areaActions.hidden = true;
-  showToast('Finding official US County borders…', { kind: 'loading' });
-  startRoadsSkeleton('Finding county borders…');
+  showToast('Finding official county / region borders…', { kind: 'loading' });
+  startRoadsSkeleton('Finding county / region borders…');
   try {
     const boundary = await fetchCountyBoundary(lat, lon);
     if (!boundary) {
-      showToast('Could not find county borders here. Try town borders instead.', {
+      showToast('Could not find county or regional borders here. Try town borders instead.', {
         kind: 'error',
         durationMs: 4000,
       });
@@ -1254,7 +1254,7 @@ applyAudienceMode(state.audience);
 map.fitBounds(bounds, { paddingTopLeft: [14, 84], paddingBottomRight: [14, 130] });
 
 async function start(): Promise<void> {
-  setBootStatus('Fetching 48-hour US weather forecast…', 0.25);
+  setBootStatus('Fetching 48-hour US & Canada forecast…', 0.25);
   try {
     const { forecast, stale } = await loadForecast();
     setBootStatus('Preparing ice-risk map…', 0.78);

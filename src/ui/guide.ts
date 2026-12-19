@@ -13,7 +13,8 @@
 // by word, several alerts stack like a deck, and ticking a box draws a check
 // (finishing a whole list sets off confetti).
 
-import { TIER_INFO, fetchAlerts, nwsPageUrl } from '../guidance/alerts';
+import { isInCanada } from '../geo/usLand';
+import { TIER_INFO, ecccAlertsUrl, fetchAlerts, nwsPageUrl } from '../guidance/alerts';
 import type { Alert } from '../guidance/alerts';
 import { AUDIENCES, PHASES, SOURCES, tipsFor } from '../guidance/advice';
 import type { Audience, Phase, SourceId } from '../guidance/advice';
@@ -47,6 +48,7 @@ const headlineEl = getElement('guide-headline', HTMLParagraphElement);
 const tilesEl = getElement('guide-tiles', HTMLDivElement);
 const daysEl = getElement('guide-days', HTMLDivElement);
 const alertsEl = getElement('guide-alerts', HTMLDivElement);
+const alertsSourceEl = getElement('guide-alerts-source', HTMLSpanElement);
 const helpEl = getElement('guide-help', HTMLDivElement);
 const phasesEl = getElement('guide-phases', HTMLDivElement);
 const audiencesEl = getElement('guide-audiences', HTMLDivElement);
@@ -559,6 +561,12 @@ function saveChecked(checked: Set<string>): void {
 
 async function loadAlerts(lat: number, lon: number): Promise<void> {
   const request = ++state.alertsRequest;
+  const inCanada = isInCanada(lat, lon);
+  const agencyName = inCanada ? 'Environment Canada' : 'National Weather Service';
+  const siteLabel = inCanada ? 'weather.gc.ca' : 'weather.gov';
+  const siteUrl = inCanada ? ecccAlertsUrl() : nwsPageUrl(lat, lon);
+
+  alertsSourceEl.textContent = agencyName;
   alertsEl.classList.remove('m-stack', 'is-open');
   alertsEl.replaceChildren(alertSkeleton());
   let alerts: Alert[];
@@ -568,8 +576,8 @@ async function loadAlerts(lat: number, lon: number): Promise<void> {
     console.error(err);
     if (request !== state.alertsRequest) return;
     state.onAlerts(null);
-    const card = el('div', 'g-card g-alert', 'Could not reach the National Weather Service. ');
-    card.append(link('Check weather.gov', nwsPageUrl(lat, lon)));
+    const card = el('div', 'g-card g-alert', `Could not reach ${agencyName}. `);
+    card.append(link(`Check ${siteLabel}`, siteUrl));
     alertsEl.replaceChildren(card);
     return;
   }
@@ -598,8 +606,8 @@ async function loadAlerts(lat: number, lon: number): Promise<void> {
     })
   );
   const more = link(
-    alerts.length > 3 ? `See all ${alerts.length} alerts on weather.gov` : 'Read the full alert on weather.gov',
-    nwsPageUrl(lat, lon)
+    alerts.length > 3 ? `See all ${alerts.length} alerts on ${siteLabel}` : `Read the full alert on ${siteLabel}`,
+    siteUrl
   );
   more.className = 'g-link';
   more.append(' ', el('span', 'm-arrow', '→'));

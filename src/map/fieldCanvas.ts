@@ -27,6 +27,8 @@ export class FieldCanvas {
   // Reusable offscreen buffers avoid GC spikes during 48h timeline playback.
   private smallCanvas: HTMLCanvasElement;
   private smallCtx: CanvasRenderingContext2D;
+  private blurCanvas: HTMLCanvasElement;
+  private blurCtx: CanvasRenderingContext2D;
   private imageData: ImageData | null = null;
   private colLons = new Float64Array(0);
   private blendBuf = new Float32Array(MAX_REGION_CELLS);
@@ -36,6 +38,8 @@ export class FieldCanvas {
     this.canvases = [makeCanvas(pane), makeCanvas(pane)];
     this.smallCanvas = document.createElement('canvas');
     this.smallCtx = this.smallCanvas.getContext('2d')!;
+    this.blurCanvas = document.createElement('canvas');
+    this.blurCtx = this.blurCanvas.getContext('2d')!;
   }
 
   /** Hide immediately when a hard reset is needed. */
@@ -90,15 +94,33 @@ export class FieldCanvas {
 
     const { canvas: small, primaryRegion } = this.paintSmall(view, fc, layer, hour);
 
-    ctx.save();
-    ctx.clip(view.land, 'evenodd');
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
+    // Blur once onto a reusable offscreen canvas, then stamp inside US and Canada
+    // separately so overlapping border edges never cancel out under evenodd clipping.
     const pxPerDegree = view.width / Math.max(0.0001, view.lons[view.width - 1] - view.lons[0]);
     const blurPx = Math.min(24, pxPerDegree * primaryRegion.dLon * 0.3);
-    if (blurPx >= 1) ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
-    ctx.drawImage(small, 0, 0, small.width * SAMPLE_STEP, small.height * SAMPLE_STEP);
-    ctx.filter = 'none';
+    const drawW = small.width * SAMPLE_STEP;
+    const drawH = small.height * SAMPLE_STEP;
+
+    if (this.blurCanvas.width !== view.width || this.blurCanvas.height !== view.height) {
+      this.blurCanvas.width = view.width;
+      this.blurCanvas.height = view.height;
+    } else {
+      this.blurCtx.clearRect(0, 0, view.width, view.height);
+    }
+    this.blurCtx.imageSmoothingEnabled = true;
+    this.blurCtx.imageSmoothingQuality = 'high';
+    if (blurPx >= 1) this.blurCtx.filter = `blur(${blurPx.toFixed(1)}px)`;
+    this.blurCtx.drawImage(small, 0, 0, drawW, drawH);
+    this.blurCtx.filter = 'none';
+
+    ctx.save();
+    ctx.clip(view.canadaLand, 'evenodd');
+    ctx.drawImage(this.blurCanvas, 0, 0);
+    ctx.restore();
+
+    ctx.save();
+    ctx.clip(view.usLand, 'evenodd');
+    ctx.drawImage(this.blurCanvas, 0, 0);
     ctx.restore();
 
     if (view.zoom < 10) {
@@ -108,7 +130,8 @@ export class FieldCanvas {
       ctx.stroke(view.borders);
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
       ctx.lineWidth = 1;
-      ctx.stroke(view.land);
+      ctx.stroke(view.usLand);
+      ctx.stroke(view.canadaLand);
     }
 
     if (switchingLayer) {
@@ -199,7 +222,7 @@ export class FieldCanvas {
     this.smallCtx.putImageData(this.imageData, 0, 0);
     return {
       canvas: this.smallCanvas,
-      primaryRegion: visibleRegions[0]?.region ?? FORECAST_REGIONS[0],
+      primaryRegion: visibleRegions[visibleRegions.length - 1]?.region ?? FORECAST_REGIONS[FORECAST_REGIONS.length - 1],
     };
   }
 
