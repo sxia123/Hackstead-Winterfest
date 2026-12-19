@@ -22,6 +22,8 @@ export class FieldCanvas {
   private front = 0;
   private colorTables = new Map<string, Uint8ClampedArray>();
   private lastLayerId = '';
+  private drawnNw: L.LatLng | null = null;
+  private drawnZoom: number | null = null;
   // Reusable offscreen buffers avoid GC spikes during 48h timeline playback.
   private smallCanvas: HTMLCanvasElement;
   private smallCtx: CanvasRenderingContext2D;
@@ -36,19 +38,51 @@ export class FieldCanvas {
     this.smallCtx = this.smallCanvas.getContext('2d')!;
   }
 
-  /** Hide immediately while Leaflet animates a zoom (no 300ms trailing ghost). */
+  /** Hide immediately when a hard reset is needed. */
   hide(): void {
     for (const c of this.canvases) c.classList.add('is-hidden', 'no-transition');
+  }
+
+  /**
+   * Smoothly scale and position the active weather canvas in lockstep with
+   * Leaflet's zoom animation so scroll/pinch zooming doesn't flash or jitter.
+   */
+  animateZoom(map: L.Map, ev: L.ZoomAnimEvent): void {
+    if (!this.drawnNw || this.drawnZoom === null) return;
+    const active = this.canvases[this.front];
+    if (active.classList.contains('is-hidden')) return;
+
+    const scale = map.getZoomScale(ev.zoom, this.drawnZoom);
+    const newCenterPx = map.project(ev.center, ev.zoom);
+    const halfSize = map.getSize().divideBy(2);
+    const newNwContainerPt = map
+      .project(this.drawnNw, ev.zoom)
+      .subtract(newCenterPx)
+      .add(halfSize);
+    const newLayerPt = newNwContainerPt.add(map.containerPointToLayerPoint([0, 0]));
+
+    active.classList.remove('no-transition');
+    active.style.transform =
+      `translate3d(${newLayerPt.x}px, ${newLayerPt.y}px, 0) scale(${scale})`;
+
+    // Gently fade if zoomed very far from the rendered resolution so strokes don't look chunky.
+    if (Math.abs(ev.zoom - this.drawnZoom) >= 2) {
+      active.classList.add('is-zoom-faded');
+    }
   }
 
   draw(view: ViewGeometry, fc: Forecast, layer: LayerInfo, hour: number): void {
     const switchingLayer = this.lastLayerId !== '' && this.lastLayerId !== layer.id;
     this.lastLayerId = layer.id;
+    this.drawnNw = view.nw;
+    this.drawnZoom = view.zoom;
 
     if (switchingLayer) this.front = 1 - this.front;
     const canvas = this.canvases[this.front];
     const other = this.canvases[1 - this.front];
 
+    canvas.classList.add('no-transition');
+    canvas.classList.remove('is-zoom-faded');
     fitCanvas(canvas, view);
     const ctx = canvas.getContext('2d')!;
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
@@ -78,6 +112,8 @@ export class FieldCanvas {
     }
 
     if (switchingLayer) {
+      // Commit the fresh transform immediately while letting opacity crossfade.
+      void canvas.offsetWidth;
       canvas.classList.remove('no-transition', 'is-hidden');
       other.classList.remove('no-transition');
       other.classList.add('is-hidden');
@@ -179,7 +215,7 @@ export class FieldCanvas {
 
 function makeCanvas(pane: HTMLElement): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
-  canvas.className = 'map-canvas field-canvas is-hidden';
+  canvas.className = 'map-canvas field-canvas leaflet-zoom-animated is-hidden';
   pane.appendChild(canvas);
   return canvas;
 }

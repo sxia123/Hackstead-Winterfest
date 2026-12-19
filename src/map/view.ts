@@ -11,6 +11,7 @@ export interface ViewGeometry {
   dpr: number; // device pixel ratio (2 on most phones), capped for speed
   origin: L.Point; // where the canvases sit inside Leaflet's moving pane
   zoom: number;
+  nw: L.LatLng; // geographic top-left corner (for smooth zoom animation)
   lons: Float64Array; // longitude of each pixel column
   lats: Float64Array; // latitude of each pixel row
   land: Path2D; // lower-48 outline in screen pixels
@@ -21,6 +22,10 @@ export interface ViewGeometry {
 }
 
 export const MASK_STEP = 4;
+
+// Reusable offscreen canvas for the land hit-test mask (avoids reallocating on every pan/zoom).
+let maskCanvas: HTMLCanvasElement | null = null;
+let maskCtx: CanvasRenderingContext2D | null = null;
 
 export function computeView(map: L.Map): ViewGeometry {
   const size = map.getSize();
@@ -40,16 +45,23 @@ export function computeView(map: L.Map): ViewGeometry {
   const borders = tracePath(stateBorderLines, project, false);
 
   // Small black/white picture of where land is, for quick "is this pixel
-  // on land?" checks in the wind animation.
+  // on land?" checks in the snow animation.
   const maskCols = Math.ceil(width / MASK_STEP);
   const maskRows = Math.ceil(height / MASK_STEP);
-  const maskCanvas = document.createElement('canvas');
-  maskCanvas.width = maskCols;
-  maskCanvas.height = maskRows;
-  const mctx = maskCanvas.getContext('2d', { willReadFrequently: true })!;
-  mctx.scale(1 / MASK_STEP, 1 / MASK_STEP);
-  mctx.fill(land, 'evenodd');
-  const pixels = mctx.getImageData(0, 0, maskCols, maskRows).data;
+  if (!maskCanvas || !maskCtx) {
+    maskCanvas = document.createElement('canvas');
+    maskCtx = maskCanvas.getContext('2d', { willReadFrequently: true })!;
+  }
+  if (maskCanvas.width !== maskCols || maskCanvas.height !== maskRows) {
+    maskCanvas.width = maskCols;
+    maskCanvas.height = maskRows;
+  } else {
+    maskCtx.setTransform(1, 0, 0, 1, 0, 0);
+    maskCtx.clearRect(0, 0, maskCols, maskRows);
+  }
+  maskCtx.scale(1 / MASK_STEP, 1 / MASK_STEP);
+  maskCtx.fill(land, 'evenodd');
+  const pixels = maskCtx.getImageData(0, 0, maskCols, maskRows).data;
   const landMask = new Uint8Array(maskCols * maskRows);
   let landCount = 0;
   for (let i = 0; i < landMask.length; i++) {
@@ -65,6 +77,7 @@ export function computeView(map: L.Map): ViewGeometry {
     dpr: Math.min(window.devicePixelRatio || 1, 2),
     origin: map.containerPointToLayerPoint([0, 0]),
     zoom: map.getZoom(),
+    nw: map.containerPointToLatLng([0, 0]),
     lons,
     lats,
     land,

@@ -23,6 +23,7 @@ import { computeView } from './map/view';
 import type { ViewGeometry } from './map/view';
 import { FULL_AREA_LIMITS, fetchRoads } from './roads';
 import { setAlertIndicator, setupAlertIndicator } from './ui/alertIndicator';
+import { hideBootScreen, setBootStatus } from './ui/bootScreen';
 import { setupCommutePanel } from './ui/commute';
 import { getElement } from './ui/dom';
 import { hideGuide, isGuideOpen, setupGuide, showGuide } from './ui/guide';
@@ -69,6 +70,7 @@ import type { Place } from './ui/search';
 import { setupThemeToggle } from './ui/theme';
 import { Timeline } from './ui/timeline';
 import { hideToast, showToast } from './ui/toast';
+import { setupTutorial, startTutorial } from './ui/tutorial';
 import { formatInches, formatTemp, loadUnits, saveUnits } from './ui/units';
 import type { UnitSystem } from './ui/units';
 import { DEMO_PRESETS, evaluateSpot, findActiveStormTarget } from './weather/demoSpots';
@@ -110,7 +112,11 @@ const map = L.map('map', {
   attributionControl: true,
   minZoom: 2,
   maxZoom: 17,
-  zoomSnap: 0.5,
+  zoomSnap: 0.25,
+  zoomDelta: 0.5,
+  wheelDebounceTime: 80,
+  wheelPxPerZoomLevel: 100,
+  inertiaDeceleration: 2400,
   maxBounds: maxPanBounds.pad(0.25),
   maxBoundsViscosity: 0.9,
   worldCopyJump: false,
@@ -210,13 +216,31 @@ commuteBtn.addEventListener('click', () => {
 
 // ---------- Drawing ----------
 
+let viewRaf = 0;
+let lastViewKey = '';
+
 function redrawView(): void {
   if (!state.forecast) return;
+  const center = map.getCenter();
+  const size = map.getSize();
+  const zoom = map.getZoom();
+  const key = `${size.x}x${size.y}@${zoom.toFixed(2)}:${center.lat.toFixed(4)},${center.lng.toFixed(4)}`;
+  if (key === lastViewKey && state.view) return;
+  lastViewKey = key;
+
   state.view = computeView(map);
-  document.body.classList.toggle('is-street-zoom', map.getZoom() >= STREET_ZOOM);
+  document.body.classList.toggle('is-street-zoom', zoom >= STREET_ZOOM);
   field.draw(state.view, state.forecast, LAYERS[state.layer], state.hour);
   snow.setView(state.view, state.forecast, state.hour);
   updateRoadsButton();
+}
+
+function scheduleRedrawView(): void {
+  if (viewRaf) return;
+  viewRaf = requestAnimationFrame(() => {
+    viewRaf = 0;
+    redrawView();
+  });
 }
 
 function redrawTime(): void {
@@ -259,11 +283,17 @@ function redrawTime(): void {
 }
 
 map.on('zoomstart', () => {
-  field.hide();
   snow.stop();
 });
-map.on('moveend', redrawView);
-map.on('resize', redrawView);
+map.on('zoomanim', (ev) => {
+  document.body.classList.toggle('is-street-zoom', ev.zoom >= STREET_ZOOM);
+  field.animateZoom(map, ev);
+});
+map.on('moveend', scheduleRedrawView);
+map.on('resize', () => {
+  lastViewKey = '';
+  scheduleRedrawView();
+});
 
 // ---------- Timeline ----------
 
@@ -1202,6 +1232,10 @@ function closeModelModal(): void {
 getElement('help-btn', HTMLButtonElement).addEventListener('click', openModelModal);
 getElement('welcome-ok', HTMLButtonElement).addEventListener('click', closeModelModal);
 getElement('welcome-close', HTMLButtonElement).addEventListener('click', closeModelModal);
+getElement('welcome-tour', HTMLButtonElement).addEventListener('click', () => {
+  closeModelModal();
+  startTutorial({ force: true });
+});
 welcomeModal.addEventListener('click', (event) => {
   if (event.target === welcomeModal) closeModelModal();
 });
@@ -1215,17 +1249,19 @@ document.addEventListener('keydown', (event) => {
 
 // ---------- Start ----------
 
+setupTutorial();
 applyAudienceMode(state.audience);
 map.fitBounds(bounds, { paddingTopLeft: [14, 84], paddingBottomRight: [14, 130] });
-document.body.classList.add('is-ready');
 
 async function start(): Promise<void> {
-  showToast('Loading 48-hour US forecast…', { kind: 'loading' });
+  setBootStatus('Fetching 48-hour US weather forecast…', 0.25);
   try {
     const { forecast, stale } = await loadForecast();
+    setBootStatus('Preparing ice-risk map…', 0.78);
     state.forecast = forecast;
     timeline.setTimes(forecast.times);
     redrawView();
+    await hideBootScreen('Ready');
     if (stale) {
       const saved = new Date(forecast.fetchedAt).toLocaleString(undefined, {
         weekday: 'short',
@@ -1240,8 +1276,10 @@ async function start(): Promise<void> {
     if (state.home) {
       jumpToPlace(state.home.name, state.home.lat, state.home.lon, state.home.zoom);
     }
+    startTutorial();
   } catch (err) {
     console.error(err);
+    await hideBootScreen('Forecast unavailable');
     showToast('Could not load the forecast. Check your connection and refresh the page.', {
       kind: 'error',
     });

@@ -659,9 +659,52 @@
           Planning estimate from open forecast &amp; terrain data (Open-Meteo, OpenStreetMap, OSRM, US Census, NWS). Always follow official warnings and field conditions.
         </p>
         <div class="welcome__footer">
+          <button id="welcome-tour" class="action-btn" type="button">Take quick tour</button>
           <button id="welcome-ok" class="action-btn action-btn--primary" type="button">Back to map</button>
         </div>
       </div>
+    </div>
+
+    <!-- Startup loading screen -->
+    <div id="boot-screen" class="boot-screen" role="status" aria-live="polite" aria-label="Loading WARP">
+      <div class="boot-screen__card">
+        <div class="boot-screen__icon" aria-hidden="true">
+          <img src="/favicon.svg" alt="" width="64" height="64" />
+        </div>
+        <h1 class="boot-screen__title">WARP</h1>
+        <p class="boot-screen__sub">Winter Alerts &amp; Road Planner</p>
+        <div class="boot-screen__progress" aria-hidden="true">
+          <div id="boot-progress-bar" class="boot-screen__bar"></div>
+        </div>
+        <p id="boot-status" class="boot-screen__status">Loading 48-hour US forecast…</p>
+      </div>
+    </div>
+
+    <!-- First-visit interactive walkthrough -->
+    <div id="tutorial" class="tutorial is-centered" role="dialog" aria-modal="true" aria-labelledby="tutorial-title" hidden>
+      <div class="tutorial__scrim" aria-hidden="true"></div>
+      <div id="tutorial-spotlight" class="tutorial__spotlight" aria-hidden="true"></div>
+      <section id="tutorial-card" class="tutorial__card">
+        <div class="tutorial__top">
+          <span id="tutorial-count" class="tutorial__count">1 / 6</span>
+          <button id="tutorial-skip" class="tutorial__skip" type="button">Skip tour</button>
+        </div>
+        <h2 id="tutorial-title" class="tutorial__title"></h2>
+        <p id="tutorial-body" class="tutorial__body"></p>
+        <div id="tutorial-legend" class="tutorial__legend" hidden>
+          <span class="tutorial__chip"><i class="dot-inline" style="background:var(--risk-low)"></i>Low risk</span>
+          <span class="tutorial__chip"><i class="dot-inline" style="background:var(--risk-medium)"></i>Caution</span>
+          <span class="tutorial__chip"><i class="dot-inline" style="background:var(--risk-high)"></i>High / icy</span>
+        </div>
+        <p id="tutorial-note" class="tutorial__note" hidden></p>
+        <div class="tutorial__footer">
+          <div id="tutorial-dots" class="tutorial__dots" aria-hidden="true"></div>
+          <div class="tutorial__actions">
+            <button id="tutorial-back" class="tutorial__btn tutorial__btn--ghost" type="button" hidden>Back</button>
+            <button id="tutorial-next" class="tutorial__btn tutorial__btn--primary" type="button">Next</button>
+          </div>
+        </div>
+      </section>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

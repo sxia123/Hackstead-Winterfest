@@ -70,11 +70,12 @@ export class SnowCanvas {
     else this.stop();
   }
 
-  /** Stop and hide immediately, e.g. while the map is zooming. */
+  /** Stop animating and fade out gently, e.g. while the map is zooming. */
   stop(): void {
     cancelAnimationFrame(this.frameId);
     this.frameId = 0;
-    this.canvas.classList.add('is-hidden', 'no-transition');
+    this.canvas.classList.remove('no-transition');
+    this.canvas.classList.add('is-hidden');
   }
 
   /** New map view: resize, size the particle pool, restart. */
