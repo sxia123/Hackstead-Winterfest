@@ -257,8 +257,10 @@ function redrawTime(): void {
     return;
   }
   state.lastDraw = performance.now();
-  field.draw(state.view, state.forecast, LAYERS[state.layer], state.hour);
-  snow.updateSnow(state.forecast, state.hour);
+  if (!isZooming) {
+    field.draw(state.view, state.forecast, LAYERS[state.layer], state.hour);
+    snow.updateSnow(state.forecast, state.hour);
+  }
   if (roads.count > 0) {
     const summary = roads.recalculate(state.forecast, state.hour, {
       method: state.saltMethod,
@@ -282,14 +284,41 @@ function redrawTime(): void {
   refreshInfoCard();
 }
 
+// True from the start of a zoom until the map settles. state.view is out of date
+// in between, so nothing may redraw from it.
+let isZooming = false;
+let isStepZoom = false; // a wheel/button zoom, which animateZoom() already handles
+
 map.on('zoomstart', () => {
+  isZooming = true;
+  lastViewKey = '';
   snow.stop();
 });
+// Fires on every frame of a fly-to or a pinch ("zoomanim" below covers the rest).
+map.on('zoom', () => {
+  if (!isStepZoom) field.followMap(map);
+});
 map.on('zoomanim', (ev) => {
+  isStepZoom = true;
   document.body.classList.toggle('is-street-zoom', ev.zoom >= STREET_ZOOM);
   field.animateZoom(map, ev);
 });
-map.on('moveend', scheduleRedrawView);
+map.on('moveend', () => {
+  isZooming = false;
+  isStepZoom = false;
+  scheduleRedrawView();
+});
+
+/** Fly to a place, then run onArrive. Longer zooms get more time, so they stay smooth. */
+function flyToPlace(latlng: L.LatLng, zoom: number, onArrive: () => void): void {
+  map.stop(); // End any earlier flight first, so its "moveend" can't trigger onArrive.
+  map.once('moveend', onArrive);
+  const levels = Math.abs(zoom - map.getZoom());
+  map.flyTo(latlng, zoom, {
+    animate: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    duration: Math.min(2.2, Math.max(1, 0.8 + levels * 0.15)),
+  });
+}
 map.on('resize', () => {
   lastViewKey = '';
   scheduleRedrawView();
@@ -643,8 +672,7 @@ setupSearch(
   (place: Place) => {
     const latlng = L.latLng(place.lat, place.lon);
     const zoom = place.kind === 'address' || place.kind === 'place' ? 14.5 : place.sublabel ? 12 : 11.5;
-    map.flyTo(latlng, zoom, { duration: 1.5 });
-    map.once('moveend', () => pickPoint(place.name, latlng));
+    flyToPlace(latlng, zoom, () => pickPoint(place.name, latlng));
   },
   (message) => showToast(message, { kind: 'error', durationMs: 4000 }),
   () => {
@@ -735,8 +763,7 @@ function renderDemoMenu(): void {
 
 function jumpToPlace(name: string, lat: number, lon: number, zoom: number): void {
   const latlng = L.latLng(lat, lon);
-  map.flyTo(latlng, zoom, { duration: 1.4 });
-  map.once('moveend', () => pickPoint(name, latlng));
+  flyToPlace(latlng, zoom, () => pickPoint(name, latlng));
 }
 
 function isDemoMenuOpen(): boolean {
@@ -1024,8 +1051,7 @@ async function loadFullTown(lat: number, lon: number): Promise<void> {
       state.areaMode = 'view';
       showToast('No municipal border found here — loading roads in view.', { durationMs: 3500 });
       if (map.getZoom() < ROAD_ZOOM) {
-        map.once('moveend', () => void loadViewRoads());
-        map.flyTo([lat, lon], 13, { duration: 1.2 });
+        flyToPlace(L.latLng(lat, lon), 13, () => void loadViewRoads());
       } else {
         void loadViewRoads();
       }

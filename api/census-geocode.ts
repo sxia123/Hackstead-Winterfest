@@ -18,7 +18,8 @@ interface ResLike {
 
 const CENSUS_ENDPOINT = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
 const WINDOW_MS = 60_000;
-const MAX_REQUESTS_PER_IP = 30;
+// Suggestions while typing use a few lookups per address.
+const MAX_REQUESTS_PER_IP = 60;
 const BOT_UA_RE = /\b(curl|wget|python|requests|scrapy|httpclient|go-http|java\/|perl|ruby|php|bot|spider|crawl|slurp)\b/i;
 
 const ipBuckets = new Map<string, number[]>();
