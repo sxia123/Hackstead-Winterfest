@@ -16,10 +16,14 @@ import type { HomePlace } from './mode';
 import { RateLimitError, consumeQuota } from './antiSpam';
 import { addClearButton, countTo, flashSuccess, replayClass, revealText, shake, swapText } from './motion';
 import {
+  SEARCH_DEBOUNCE_MS,
+  emptyRowHtml,
   geocodeUsPlaces,
   loadRecentPlaces,
-  renderSuggestionItem,
-  reverseGeocodePlace,
+  noMatchHint,
+  renderSuggestionList,
+  locateUser,
+  searchErrorMessage,
   saveRecentPlace,
 } from './search';
 import type { Place, SearchBias } from './search';
@@ -205,12 +209,12 @@ export function setupCommutePanel(
       const end = toPlace ?? (await resolveFirst(toQuery, start ?? center));
       if (!start) {
         shake(fieldBox(fromInput));
-        onError(`Could not find "${fromQuery}" in the US.`);
+        onError(`Could not find "${fromQuery}" in the US or Canada. Try adding the town and state.`);
         return;
       }
       if (!end) {
         shake(fieldBox(toInput));
-        onError(`Could not find "${toQuery}" in the US.`);
+        onError(`Could not find "${toQuery}" in the US or Canada. Try adding the town and state.`);
         return;
       }
       fromPlace = start;
@@ -516,6 +520,7 @@ function wireAutocomplete(
   let reqId = 0;
   let activeAbort: AbortController | null = null;
   let items: Place[] = [];
+  let itemsQuery = ''; // The text `items` belongs to.
   let quickItems: QuickActionItem[] = [];
   let mode: 'quick' | 'search' = 'quick';
   let activeIdx = -1;
@@ -529,6 +534,13 @@ function wireAutocomplete(
     list.hidden = true;
     fieldBox.classList.remove('is-open');
     activeIdx = -1;
+  }
+
+  /** Stop a waiting or running search so it can't reopen the list later. */
+  function cancelPending(): void {
+    window.clearTimeout(timer);
+    activeAbort?.abort();
+    reqId++;
   }
 
   function renderQuickSuggestions(): void {
@@ -605,33 +617,25 @@ function wireAutocomplete(
       onSelect(q.place);
       return;
     }
-    if (!navigator.geolocation) {
-      onError('Your browser cannot share your location.');
-      return;
-    }
     input.value = 'Locating…';
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude: lat, longitude: lon } = pos.coords;
-        const resolved = (await reverseGeocodePlace(lat, lon)) ?? 'Current location';
-        input.value = resolved;
-        onSelect({ name: resolved, lat, lon });
-      },
-      () => {
+    locateUser()
+      .then((place) => {
+        input.value = place.name;
+        onSelect(place);
+      })
+      .catch((err: Error) => {
         input.value = '';
-        onError('Could not get your location. Check browser permission.');
-      },
-      { enableHighAccuracy: false, timeout: 10000 }
-    );
+        onError(err.message);
+      });
   }
 
   input.addEventListener('focus', () => {
     const q = input.value.trim();
     if (q.length < 2) {
       renderQuickSuggestions();
-    } else if (items.length > 0) {
+    } else if (items.length > 0 && itemsQuery === q) {
       mode = 'search';
-      list.innerHTML = items.map((p, i) => renderSuggestionItem(p, i, q)).join('');
+      list.innerHTML = renderSuggestionList(items, q);
       openList();
     }
   });
@@ -640,7 +644,7 @@ function wireAutocomplete(
     window.clearTimeout(timer);
     const q = input.value.trim();
     if (q.length < 2) {
-      activeAbort?.abort();
+      cancelPending();
       renderQuickSuggestions();
       return;
     }
@@ -650,21 +654,34 @@ function wireAutocomplete(
     const id = ++reqId;
     timer = window.setTimeout(async () => {
       try {
-        items = await geocodeUsPlaces(q, getContext().center, controller.signal);
+        const found = await geocodeUsPlaces(q, getContext().center, controller.signal);
         if (id !== reqId || controller.signal.aborted) return;
+        items = found;
+        itemsQuery = q;
         mode = 'search';
         activeIdx = -1;
         if (items.length === 0) {
-          list.innerHTML = '<li class="search__empty">No US addresses or places found</li>';
+          list.innerHTML = emptyRowHtml(noMatchHint(q));
         } else {
-          list.innerHTML = items.map((p, i) => renderSuggestionItem(p, i, q)).join('');
+          list.innerHTML = renderSuggestionList(items, q);
         }
         openList();
       } catch (err) {
-        if ((err as Error)?.name === 'AbortError') return;
-        closeList();
+        if (id !== reqId || (err as Error)?.name === 'AbortError') return;
+        // Still typing, so show a quiet note in the list instead of a pop-up.
+        items = [];
+        itemsQuery = '';
+        mode = 'search';
+        list.innerHTML = emptyRowHtml(searchErrorMessage(err));
+        openList();
       }
-    }, 120);
+    }, SEARCH_DEBOUNCE_MS);
+  });
+
+  // "Check drive" does its own lookup, so a late suggestion must not reopen the list.
+  input.form?.addEventListener('submit', () => {
+    cancelPending();
+    closeList();
   });
 
   input.addEventListener('keydown', (ev) => {
@@ -737,6 +754,6 @@ function wireAutocomplete(
 }
 
 async function resolveFirst(query: string, bias?: SearchBias): Promise<Place | null> {
-  const results = await geocodeUsPlaces(query, bias);
+  const results = await geocodeUsPlaces(query, bias, undefined, true);
   return results[0] ?? null;
 }

@@ -23,7 +23,9 @@ interface BucketRule {
 }
 
 const RULES: Record<QuotaBucket, BucketRule> = {
-  search: { windowMs: 60_000, maxCalls: 24, minGapMs: 220, label: 'location searches' },
+  // No minimum gap here: the search boxes wait for a pause in typing instead, and
+  // a gap would reject normal typing with "please wait" messages.
+  search: { windowMs: 60_000, maxCalls: 40, minGapMs: 0, label: 'location searches' },
   route: { windowMs: 60_000, maxCalls: 8, minGapMs: 1200, label: 'route checks' },
   roads: { windowMs: 60_000, maxCalls: 6, minGapMs: 2000, label: 'road area loads' },
 };

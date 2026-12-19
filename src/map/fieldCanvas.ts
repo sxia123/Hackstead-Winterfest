@@ -24,6 +24,7 @@ export class FieldCanvas {
   private lastLayerId = '';
   private drawnNw: L.LatLng | null = null;
   private drawnZoom: number | null = null;
+  private following = false; // true while followMap() is moving the canvas
   // Reusable offscreen buffers avoid GC spikes during 48h timeline playback.
   private smallCanvas: HTMLCanvasElement;
   private smallCtx: CanvasRenderingContext2D;
@@ -75,7 +76,34 @@ export class FieldCanvas {
     }
   }
 
+  /**
+   * Keep the colors glued to the map on every frame of a fly-to or a pinch.
+   * Leaflet only sends "zoomanim" for button/wheel zooms, so without this the
+   * old country picture would sit frozen on screen while the map flew past it.
+   * The picture also fades out as the zoom moves away from what it was drawn
+   * for; draw() fades the fresh one in on arrival.
+   */
+  followMap(map: L.Map): void {
+    if (!this.drawnNw || this.drawnZoom === null) return;
+    const active = this.canvases[this.front];
+    if (active.classList.contains('is-hidden')) return;
+
+    const zoom = map.getZoom();
+    const levelsAway = Math.abs(zoom - this.drawnZoom);
+    const fade = Math.max(0, Math.min(1, 1 - (levelsAway - 1) / 2));
+    this.following = true;
+    active.classList.add('no-transition');
+    active.style.setProperty('--fly-fade', fade.toFixed(3));
+    if (fade === 0) return; // Invisible, so don't bother scaling a huge picture.
+
+    const at = map.project(this.drawnNw, zoom).subtract(map.getPixelOrigin());
+    active.style.transform =
+      `translate3d(${at.x}px, ${at.y}px, 0) scale(${map.getZoomScale(zoom, this.drawnZoom)})`;
+  }
+
   draw(view: ViewGeometry, fc: Forecast, layer: LayerInfo, hour: number): void {
+    const arriving = this.following;
+    this.following = false;
     const switchingLayer = this.lastLayerId !== '' && this.lastLayerId !== layer.id;
     this.lastLayerId = layer.id;
     this.drawnNw = view.nw;
@@ -151,6 +179,12 @@ export class FieldCanvas {
       canvas.classList.remove('no-transition', 'is-hidden');
       other.classList.remove('no-transition');
       other.classList.add('is-hidden');
+    } else if (arriving) {
+      // End of a fly-to or pinch: fade the new colors in from where they faded to.
+      canvas.classList.remove('is-hidden');
+      other.classList.add('is-hidden', 'no-transition');
+      void canvas.offsetWidth;
+      canvas.classList.remove('no-transition');
     } else {
       canvas.classList.add('no-transition');
       canvas.classList.remove('is-hidden');
@@ -160,6 +194,7 @@ export class FieldCanvas {
         other.classList.remove('no-transition');
       });
     }
+    for (const c of this.canvases) c.style.removeProperty('--fly-fade');
   }
 
   private paintSmall(

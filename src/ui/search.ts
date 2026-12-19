@@ -2,23 +2,32 @@
 // Uses OSM Photon (with local proximity bias & in-memory cache), Open-Meteo
 // fallback, recent-search history, Home/GPS quick picks, and bold match highlights.
 //
+// Photon is a free demo server that is sometimes down. When it is, typing still
+// finds towns and ZIPs (Open-Meteo) and full US addresses (Census), and pressing
+// Enter also asks OpenStreetMap's Nominatim. Nominatim's rules forbid
+// search-as-you-type, so never call it while the user is still typing.
+//
 // Street addresses ("12 Oak St, Ithaca") are also checked against the US Census
 // Bureau's address lookup (/api/census-geocode), since OSM often lacks house
 // numbers while Census covers nearly every US street address. Exact matches go first.
 
-import { US_ALL_BOUNDS, isInCanada, isOnLand } from '../geo/usLand';
+import { US_ALL_BOUNDS, isInCanada, isOnLand, stateCodeAt } from '../geo/usLand';
 import { escapeHtml } from '../map/roadsLayer';
 import { RateLimitError, consumeQuota, dedupeInflight, sanitizeSearchQuery } from './antiSpam';
 import { getElement } from './dom';
 import { iconHtml } from './icons';
 import type { IconName } from './icons';
+import { loadHomePlace } from './mode';
 import type { HomePlace } from './mode';
 import { addClearButton, shake } from './motion';
 
 const SEARCH_BBOX = '-179.9,18.5,-52.0,83.2';
 const RECENT_KEY = 'recent-searches-v1';
 const MAX_RECENT = 5;
-const DEBOUNCE_MS = 120;
+/** How long typing must pause before we search. */
+export const SEARCH_DEBOUNCE_MS = 300;
+/** After Photon fails, skip it for this long instead of waiting on it every time. */
+const PHOTON_RETRY_MS = 60_000;
 
 export type PlaceKind =
   | 'address'
@@ -74,6 +83,15 @@ interface OpenMeteoGeocodeResult {
   latitude: number;
   longitude: number;
   admin1?: string;
+  country_code?: string;
+}
+
+interface NominatimResult {
+  lat: string;
+  lon: string;
+  name?: string;
+  display_name: string;
+  address?: Record<string, string>;
 }
 
 interface QuickPickRow {
@@ -86,6 +104,7 @@ interface QuickPickRow {
 
 const PHOTON_API = 'https://photon.komoot.io/api/';
 const PHOTON_REVERSE = 'https://photon.komoot.io/reverse';
+const NOMINATIM_SEARCH = 'https://nominatim.openstreetmap.org/search';
 const OPEN_METEO_GEOCODE = 'https://geocoding-api.open-meteo.com/v1/search';
 // Our own path, relayed to geocoding.geo.census.gov (see vite.config.ts and
 // vercel.json). The browser can't call the Census site directly.
@@ -185,6 +204,7 @@ const STARTER_PLACES: Place[] = [
 
 // Session cache for instant autocomplete on backspace or repeat queries.
 const queryCache = new Map<string, Place[]>();
+let photonDownUntil = 0;
 
 const input = getElement('search-input', HTMLInputElement);
 const list = getElement('search-results', HTMLUListElement);
@@ -198,6 +218,7 @@ export function setupSearch(
   getHome?: () => HomePlace | null
 ): void {
   let results: Place[] = [];
+  let resultsQuery = ''; // The text `results` belongs to.
   let quickRows: QuickPickRow[] = [];
   let dropdownMode: 'quick' | 'search' = 'quick';
   let activeIdx = -1;
@@ -271,7 +292,10 @@ export function setupSearch(
     const bias = getBias?.() ?? undefined;
     const cached = getCachedPlaces(query, bias);
     if (cached) {
+      // Drop any older search still running so it can't replace these.
+      cancelPending();
       results = cached;
+      resultsQuery = query;
       dropdownMode = 'search';
       activeIdx = -1;
       renderResults(query);
@@ -289,28 +313,60 @@ export function setupSearch(
         const found = await geocodeUsPlaces(query, bias, controller.signal);
         if (id !== requestId || controller.signal.aborted) return;
         results = found;
+        resultsQuery = query;
         dropdownMode = 'search';
         activeIdx = -1;
         renderResults(query);
       } catch (err) {
-        if ((err as Error)?.name === 'AbortError') return;
-        shake(searchBox);
-        onError(
-          err instanceof RateLimitError
-            ? err.message
-            : 'Search is not working right now. Try again in a moment.'
-        );
+        if (id !== requestId || (err as Error)?.name === 'AbortError') return;
+        // Still typing, so show a quiet note in the list: no shake, no pop-up.
+        results = [];
+        resultsQuery = '';
+        dropdownMode = 'search';
+        list.innerHTML = emptyRowHtml(searchErrorMessage(err));
+        openList();
       } finally {
         if (id === requestId) searchBox.classList.remove('is-busy');
       }
-    }, DEBOUNCE_MS);
+    }, SEARCH_DEBOUNCE_MS);
+  }
+
+  /** Stop a waiting or running search so it can't reopen the list later. */
+  function cancelPending(): void {
+    window.clearTimeout(timer);
+    activeAbort?.abort();
+    requestId++;
+    searchBox.classList.remove('is-busy');
+  }
+
+  /** Enter pressed: search everything, then go to the best match. */
+  async function submitSearch(query: string): Promise<void> {
+    cancelPending();
+    const id = requestId;
+    searchBox.classList.add('is-busy');
+    try {
+      const found = await geocodeUsPlaces(query, getBias?.() ?? undefined, undefined, true);
+      if (id !== requestId) return;
+      if (found[0]) {
+        pick(found[0]);
+      } else {
+        shake(searchBox);
+        onError(`Could not find "${query}". Check the spelling, or add the town and state.`);
+      }
+    } catch (err) {
+      if (id !== requestId) return;
+      shake(searchBox);
+      onError(searchErrorMessage(err));
+    } finally {
+      if (id === requestId) searchBox.classList.remove('is-busy');
+    }
   }
 
   input.addEventListener('focus', () => {
     const q = input.value.trim();
     if (q.length < 2) {
       renderQuickPicks();
-    } else if (results.length > 0) {
+    } else if (results.length > 0 && resultsQuery === q) {
       dropdownMode = 'search';
       renderResults(q);
     } else {
@@ -324,8 +380,7 @@ export function setupSearch(
     window.clearTimeout(timer);
     const query = input.value.trim();
     if (query.length < 2) {
-      activeAbort?.abort();
-      searchBox.classList.remove('is-busy');
+      cancelPending();
       renderQuickPicks();
       return;
     }
@@ -338,17 +393,13 @@ export function setupSearch(
       return;
     }
     const count = dropdownMode === 'quick' ? quickRows.length : results.length;
-    if (list.hidden || count === 0) {
-      if (event.key === 'Enter' && input.value.trim().length >= 2) {
-        void (async () => {
-          try {
-            const found = await geocodeUsPlaces(input.value.trim(), getBias?.() ?? undefined);
-            if (found[0]) pick(found[0]);
-            else shake(searchBox);
-          } catch {
-            // Ignore transient error on quick Enter.
-          }
-        })();
+    const typed = input.value.trim();
+    // Enter with nothing highlighted, before the list has caught up with the text.
+    const listIsStale = activeIdx < 0 && typed.length >= 2 && (dropdownMode === 'quick' || resultsQuery !== typed);
+    if (list.hidden || count === 0 || (event.key === 'Enter' && listIsStale)) {
+      if (event.key === 'Enter' && typed.length >= 2) {
+        event.preventDefault();
+        void submitSearch(typed);
       }
       return;
     }
@@ -399,35 +450,24 @@ export function setupSearch(
     if (!(event.target as HTMLElement).closest('.search')) close();
   });
 
-  locateBtn.addEventListener('click', triggerGpsLocate);
+  locateBtn.addEventListener('click', () => void triggerGpsLocate());
 
-  function triggerGpsLocate(): void {
-    if (!navigator.geolocation) return onError('Your browser cannot share your location.');
+  async function triggerGpsLocate(): Promise<void> {
     locateBtn.classList.add('is-busy');
     close();
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude: lat, longitude: lon } = pos.coords;
-        const resolved = await reverseGeocodePlace(lat, lon);
-        locateBtn.classList.remove('is-busy');
-        onPick({
-          name: resolved ?? 'Your location',
-          lat,
-          lon,
-        });
-      },
-      () => {
-        locateBtn.classList.remove('is-busy');
-        shake(searchBox);
-        onError('Could not get your location. Check that location access is allowed.');
-      },
-      { enableHighAccuracy: false, timeout: 10000 }
-    );
+    try {
+      onPick(await locateUser());
+    } catch (err) {
+      shake(searchBox);
+      onError((err as Error).message);
+    } finally {
+      locateBtn.classList.remove('is-busy');
+    }
   }
 
   function chooseQuickRow(row: QuickPickRow): void {
     if (row.type === 'gps') {
-      triggerGpsLocate();
+      void triggerGpsLocate();
     } else if (row.place) {
       pick(row.place);
     }
@@ -435,10 +475,9 @@ export function setupSearch(
 
   function renderResults(query: string): void {
     if (results.length === 0) {
-      list.innerHTML = '<li class="search__empty">No US addresses or places found</li>';
-      shake(searchBox);
+      list.innerHTML = emptyRowHtml(noMatchHint(query));
     } else {
-      list.innerHTML = results.map((r, i) => renderSuggestionItem(r, i, query)).join('');
+      list.innerHTML = renderSuggestionList(results, query);
     }
     openList();
   }
@@ -457,6 +496,7 @@ export function setupSearch(
   }
 
   function pick(place: Place): void {
+    cancelPending();
     saveRecentPlace(place);
     input.value = place.name;
     input.blur();
@@ -469,6 +509,33 @@ export function setupSearch(
     searchBox.classList.remove('is-open');
     activeIdx = -1;
   }
+}
+
+/** All suggestion rows, plus a tip when a street address could be in many towns. */
+export function renderSuggestionList(places: Place[], query: string): string {
+  const rows = places.map((p, i) => renderSuggestionItem(p, i, query)).join('');
+  const addresses = places.filter((p) => p.kind === 'address').length;
+  return looksLikeStreetAddress(query) && addresses > 1
+    ? rows + emptyRowHtml('Not listed? Add the town or state, like "12 Oak St, NY".')
+    : rows;
+}
+
+/** A plain message row for the suggestion list. */
+export function emptyRowHtml(message: string): string {
+  return `<li class="search__empty">${escapeHtml(message)}</li>`;
+}
+
+/** What to show while typing when nothing matches yet. */
+export function noMatchHint(query: string): string {
+  return looksLikeStreetAddress(query)
+    ? 'No match yet. Add the state, like "12 Oak St, NY", or press Enter.'
+    : 'No match yet. Keep typing, or press Enter to search.';
+}
+
+export function searchErrorMessage(err: unknown): string {
+  return err instanceof RateLimitError
+    ? err.message
+    : 'Search is not working right now. Try again in a moment.';
 }
 
 export function renderSuggestionItem(place: Place, index: number, query = ''): string {
@@ -574,7 +641,9 @@ function shouldUseLocalBias(query: string, bias?: SearchBias): boolean {
 function cacheKey(query: string, bias?: SearchBias): string {
   const useBias = shouldUseLocalBias(query, bias);
   const bKey = useBias && bias ? `@${bias.lat.toFixed(1)},${bias.lon.toFixed(1)}` : '';
-  return `${query.toLowerCase()}${bKey}`;
+  // Address matches depend on which states we look in.
+  const states = looksLikeStreetAddress(query) ? `#${likelyStates(bias).join('')}` : '';
+  return `${query.toLowerCase()}${bKey}${states}`;
 }
 
 function getCachedPlaces(query: string, bias?: SearchBias): Place[] | null {
@@ -582,42 +651,63 @@ function getCachedPlaces(query: string, bias?: SearchBias): Place[] | null {
 }
 
 /**
- * Search US street addresses, POIs, landmarks, ZIP codes, and towns.
- * Uses OSM Photon (with smart proximity bias) and falls back cleanly to Open-Meteo.
+ * Search US and Canadian street addresses, landmarks, ZIP codes, and towns.
+ * Set `submitted` only when the user pressed Enter or "Check drive": it allows
+ * one extra Nominatim lookup when the other services found nothing.
  */
 export async function geocodeUsPlaces(
   query: string,
   bias?: SearchBias,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  submitted = false
 ): Promise<Place[]> {
   const trimmed = sanitizeSearchQuery(query);
   if (trimmed.length < 2) return [];
 
   const key = cacheKey(trimmed, bias);
   const hit = queryCache.get(key);
-  if (hit) return hit;
+  if (hit && (hit.length > 0 || !submitted)) return hit;
 
   consumeQuota('search');
 
-  return dedupeInflight(`geo:${key}`, async () => {
+  return dedupeInflight(`geo:${submitted ? 'enter:' : ''}${key}`, async () => {
     // Ask US Census in parallel with Photon for US street addresses; skip
     // queries that look Canadian (postal code or province name/code).
     const censusRequest = looksLikeStreetAddress(trimmed) && !looksCanadianQuery(trimmed)
-      ? queryCensus(trimmed, signal).catch(() => [] as Place[])
+      ? findAddresses(trimmed, bias, signal).catch(() => [] as Place[])
       : Promise.resolve([] as Place[]);
 
     let photonResults: Place[] = [];
-    try {
-      photonResults = await queryPhoton(trimmed, bias, signal);
-    } catch (err) {
-      if ((err as Error)?.name === 'AbortError') throw err;
+    let photonWorked = false;
+    if (Date.now() >= photonDownUntil) {
+      try {
+        photonResults = await queryPhoton(trimmed, bias, signal);
+        photonWorked = true;
+      } catch (err) {
+        if (signal?.aborted || (err as Error)?.name === 'AbortError') throw err;
+        photonDownUntil = Date.now() + PHOTON_RETRY_MS;
+      }
     }
 
     const exact = await censusRequest;
     let found = exact.length > 0 ? mergeAddressMatches(exact, photonResults) : photonResults;
-    if (found.length === 0) {
-      found = await queryOpenMeteoFallback(trimmed, signal);
+    let fallbackError: unknown = null;
+    // Open-Meteo only knows town names and ZIPs, so don't send it street addresses.
+    if (found.length === 0 && !looksLikeStreetAddress(trimmed)) {
+      try {
+        found = await queryOpenMeteoFallback(trimmed, signal);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        fallbackError = err;
+      }
     }
+    if (found.length === 0 && submitted) {
+      found = await queryNominatim(trimmed);
+      fallbackError = null;
+    }
+    if (found.length === 0 && fallbackError) throw fallbackError;
+    // Don't remember "nothing found" when the main service never answered.
+    if (found.length === 0 && !photonWorked) return found;
 
     if (queryCache.size >= 40) {
       const oldest = queryCache.keys().next().value;
@@ -633,6 +723,81 @@ function looksLikeStreetAddress(query: string): boolean {
   return /^\d+[a-z]?(-\d+)?\s+[a-z]/i.test(query);
 }
 
+const MAX_ADDRESS_ROWS = 30;
+const CANADA_CODES = new Set(['AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'QC', 'SK', 'YT']);
+
+/** Places the user probably cares about: saved home, the area on screen, then recent searches. */
+function likelySpots(bias?: SearchBias): { lat: number; lon: number }[] {
+  const spots: { lat: number; lon: number }[] = [];
+  const home = loadHomePlace();
+  if (home) spots.push(home);
+  // Zoomed out to the whole country, the map center says nothing about the user.
+  if (bias && (bias.zoom === undefined || bias.zoom >= 6)) spots.push(bias);
+  spots.push(...loadRecentPlaces());
+  return spots;
+}
+
+/** US states a half-typed address is probably in. Census needs one to list matches. */
+function likelyStates(bias?: SearchBias): string[] {
+  const states = new Set<string>();
+  for (const spot of likelySpots(bias)) {
+    const code = stateCodeAt(spot.lat, spot.lon);
+    if (code && !CANADA_CODES.has(code)) states.add(code);
+    if (states.size === 2) break;
+  }
+  return [...states];
+}
+
+/** Does the text already end in a ZIP or state? "Ct" alone more likely means Court. */
+function namesStateOrZip(query: string): boolean {
+  if (/\s\d{5}$/.test(query)) return true;
+  if (!STATE_SUFFIX_RE.test(query)) return false;
+  return /,\s*[^,]+$/.test(query) || (query.split(/\s+/).length >= 4 && !/\sct$/i.test(query));
+}
+
+/**
+ * Every US address matching what has been typed so far, nearest first.
+ *   "12 Oak St, Ithaca, NY" -> that address
+ *   "12 Oak St"             -> every 12 Oak St in the likely states
+ *   "12 Oak St, Ith"        -> the same list, narrowed to towns starting "Ith"
+ */
+async function findAddresses(query: string, bias?: SearchBias, signal?: AbortSignal): Promise<Place[]> {
+  const typed = query.replace(/[,\s]+$/, '');
+  if (namesStateOrZip(typed)) {
+    const found = await queryCensus(typed, signal);
+    if (found.length > 0) return sortNearest(found, bias);
+  }
+
+  const states = likelyStates(bias);
+  const inStates = async (street: string): Promise<Place[]> =>
+    (await Promise.all(states.map((st) => queryCensus(`${street}, ${st}`, signal)))).flat();
+
+  let found = await inStates(typed);
+  if (found.length === 0) {
+    // The last part may be an unfinished town or state: take it off, then filter by it.
+    const comma = typed.indexOf(',');
+    const cut = comma > 0 ? comma : typed.lastIndexOf(' ');
+    const street = typed.slice(0, cut).trim();
+    const start = typed.slice(cut + 1).trim().toLowerCase();
+    if (start && /^\d+\S*\s+\S{2,}/.test(street)) {
+      found = (await inStates(street)).filter((p) =>
+        (p.sublabel ?? '').toLowerCase().split(', ').some((part) => part.startsWith(start))
+      );
+    }
+  }
+  if (found.length === 0 && typed.includes(',')) found = await queryCensus(typed, signal);
+  return sortNearest(found, bias);
+}
+
+/** Closest to home first (or to the area on screen, or the latest search). */
+function sortNearest(places: Place[], bias?: SearchBias): Place[] {
+  const from = likelySpots(bias)[0];
+  if (!from) return places;
+  const lonScale = Math.cos((from.lat * Math.PI) / 180); // longitude degrees shrink going north
+  const distance = (p: Place): number => Math.hypot(p.lat - from.lat, (p.lon - from.lon) * lonScale);
+  return [...places].sort((a, b) => distance(a) - distance(b));
+}
+
 const CANADA_QUERY_RE =
   /\b([A-Za-z]\d[A-Za-z]\s?\d[A-Za-z]\d|ON|QC|BC|AB|MB|SK|NS|NB|NL|PE|NT|YT|NU|Ontario|Quebec|Qu[eé]bec|British Columbia|Alberta|Manitoba|Saskatchewan|Nova Scotia|New Brunswick|Newfoundland|Prince Edward Island|Yukon|Nunavut|Northwest Territories)\b/i;
 
@@ -640,8 +805,14 @@ function looksCanadianQuery(query: string): boolean {
   return CANADA_QUERY_RE.test(query);
 }
 
-/** Look up an exact US street address with the Census Bureau (free, no key). */
+// Remembered so narrowing "12 Oak St" by town doesn't ask for the same list again.
+const censusCache = new Map<string, Place[]>();
+
+/** Look up US street addresses with the Census Bureau (free, no key, up to 50 matches). */
 async function queryCensus(query: string, signal?: AbortSignal): Promise<Place[]> {
+  const cacheId = query.toLowerCase();
+  const cached = censusCache.get(cacheId);
+  if (cached) return cached;
   if (signal?.aborted) return [];
   const params = new URLSearchParams({
     address: query,
@@ -651,7 +822,7 @@ async function queryCensus(query: string, signal?: AbortSignal): Promise<Place[]
   const res = await fetch(`${CENSUS_GEOCODE}?${params}`, { signal: AbortSignal.timeout(6000) });
   if (!res.ok) return [];
   const json: CensusResponse = await res.json();
-  return (json.result?.addressMatches ?? []).slice(0, 2).map((match) => {
+  const places = (json.result?.addressMatches ?? []).map((match) => {
     // "108 E GREEN ST, ITHACA, NY, 14850" -> street, city, state, ZIP
     const [street = '', city = '', state = '', zip = ''] = match.matchedAddress
       .split(',')
@@ -667,6 +838,9 @@ async function queryCensus(query: string, signal?: AbortSignal): Promise<Place[]
       lon: match.coordinates.x,
     };
   });
+  if (censusCache.size >= 60) censusCache.clear();
+  censusCache.set(cacheId, places);
+  return places;
 }
 
 /**
@@ -685,7 +859,8 @@ function mergeAddressMatches(exact: Place[], photon: Place[]): Place[] {
           Math.abs(e.lon - p.lon) < 0.003
       )
   );
-  return [...exact, ...others].slice(0, 6);
+  const rows = Math.min(MAX_ADDRESS_ROWS, Math.max(6, exact.length));
+  return [...exact, ...others].slice(0, rows);
 }
 
 /** "108 E GREEN ST" -> "108 E Green St" (compass directions stay capitals). */
@@ -699,6 +874,42 @@ function titleCase(text: string): string {
         : word.charAt(0).toUpperCase() + word.slice(1)
     )
     .join(' ');
+}
+
+/**
+ * Ask the browser where the user is and give the spot a readable name.
+ * On failure, throws an Error whose message says what to do about it.
+ */
+export async function locateUser(): Promise<Place> {
+  if (!window.isSecureContext) {
+    throw new Error('Location only works on the secure (https) version of this site. Type your town instead.');
+  }
+  if (!navigator.geolocation) {
+    throw new Error('This browser cannot share your location. Type your town instead.');
+  }
+  const ask = (options: PositionOptions): Promise<GeolocationPosition> =>
+    new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, options));
+
+  let position: GeolocationPosition;
+  try {
+    try {
+      // Quick try first: Wi-Fi or a recent fix is plenty for finding a town.
+      position = await ask({ enableHighAccuracy: false, timeout: 8000, maximumAge: 300_000 });
+    } catch (err) {
+      if ((err as GeolocationPositionError).code === 1) throw err; // 1 = permission denied
+      position = await ask({ enableHighAccuracy: true, timeout: 15000 });
+    }
+  } catch (err) {
+    throw new Error(
+      (err as GeolocationPositionError).code === 1
+        ? 'Location is blocked for this site. Allow it in your browser’s site settings, then try again, or type your town.'
+        : 'Your device could not find its location. Check that Location Services is on, or type your town.'
+    );
+  }
+
+  const { latitude: lat, longitude: lon } = position.coords;
+  const name = (await reverseGeocodePlace(lat, lon)) ?? (await reverseNearestTown(lat, lon));
+  return { name: name ?? 'Your location', lat, lon };
 }
 
 const nearestTownCache = new Map<string, string>();
@@ -915,11 +1126,32 @@ function formatPhotonPlace(p: PhotonProperties, lat: number, lon: number): Place
   };
 }
 
+/** Town and ZIP search. "Springfield, VT" looks up the town, then puts VT first. */
 async function queryOpenMeteoFallback(query: string, signal?: AbortSignal): Promise<Place[]> {
-  const cityOnly = query.split(',')[0].trim();
+  const withoutZip = query.replace(/[,\s]+\d{5}$/, '');
+  const typedState = withoutZip.match(STATE_SUFFIX_RE)?.[1].toLowerCase();
+  const beforeComma = withoutZip.split(',')[0].trim();
+
+  let found = await fetchOpenMeteoPlaces(beforeComma || query, signal);
+  if (found.length === 0 && typedState) {
+    // "Ithaca NY" without a comma: try again with the state taken off.
+    found = await fetchOpenMeteoPlaces(withoutZip.replace(STATE_SUFFIX_RE, ''), signal);
+  }
+  if (typedState) {
+    const inState = (p: Place): boolean => {
+      const state = (p.sublabel ?? '').toLowerCase();
+      return state === typedState || US_STATE_ABBR[p.sublabel ?? '']?.toLowerCase() === typedState;
+    };
+    found.sort((a, b) => Number(inState(b)) - Number(inState(a)));
+  }
+  return found.slice(0, 6);
+}
+
+async function fetchOpenMeteoPlaces(name: string, signal?: AbortSignal): Promise<Place[]> {
   const params = new URLSearchParams({
-    name: cityOnly || query,
-    count: '10',
+    name,
+    // Results are worldwide, so ask for plenty and keep the US and Canadian ones.
+    count: '50',
     language: 'en',
     format: 'json',
   });
@@ -929,16 +1161,51 @@ async function queryOpenMeteoFallback(query: string, signal?: AbortSignal): Prom
   if (!response.ok) throw new Error(`Geocoding returned ${response.status}`);
   const json: { results?: OpenMeteoGeocodeResult[] } = await response.json();
   return (json.results ?? [])
-    .filter((r) => isOnLand(r.latitude, r.longitude))
+    .filter(
+      (r) =>
+        (r.country_code === 'US' || r.country_code === 'CA') && isOnLand(r.latitude, r.longitude)
+    )
     .map((r) => {
       const abbr = r.admin1 ? (US_STATE_ABBR[r.admin1] ?? r.admin1) : '';
       return {
         name: abbr ? `${r.name}, ${abbr}` : r.name,
         label: r.name,
         sublabel: r.admin1 || undefined,
-        kind: 'city',
+        kind: 'city' as const,
         lat: r.latitude,
         lon: r.longitude,
       };
     });
+}
+
+/** OpenStreetMap's own search. Only for a pressed Enter or button, never while typing. */
+async function queryNominatim(query: string): Promise<Place[]> {
+  const params = new URLSearchParams({
+    q: query,
+    format: 'jsonv2',
+    addressdetails: '1',
+    limit: '3',
+    countrycodes: 'us,ca',
+    'accept-language': 'en',
+  });
+  const res = await fetch(`${NOMINATIM_SEARCH}?${params}`, { signal: AbortSignal.timeout(6000) });
+  if (!res.ok) throw new Error(`Geocoding returned ${res.status}`);
+  const json: NominatimResult[] = await res.json();
+  return json.map((r) => {
+    const a = r.address ?? {};
+    const town = (a.city ?? a.town ?? a.village ?? a.hamlet ?? a.county ?? '')
+      .replace(/^(city|town|village) of /i, '');
+    const state = US_STATE_ABBR[a.state] ?? a.state ?? '';
+    const street = a.house_number && a.road ? `${a.house_number} ${a.road}` : '';
+    const label = r.name || street || r.display_name.split(',')[0];
+    const region = [town !== label ? town : '', state].filter(Boolean).join(', ');
+    return {
+      name: region ? `${label}, ${region}` : label,
+      label,
+      sublabel: [region, a.postcode].filter(Boolean).join(' ') || undefined,
+      kind: street && !r.name ? ('address' as const) : ('place' as const),
+      lat: Number(r.lat),
+      lon: Number(r.lon),
+    };
+  });
 }

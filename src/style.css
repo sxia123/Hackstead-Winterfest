@@ -234,8 +234,9 @@ body.is-ready .bottom-dock {
 .map-canvas.no-transition {
   transition: none !important;
 }
+/* --fly-fade (0 to 1) is set by followMap() in fieldCanvas.ts while the map flies. */
 .field-canvas {
-  opacity: 0.85;
+  opacity: calc(0.85 * var(--fly-fade, 1));
   transform-origin: 0 0;
   will-change: transform, opacity;
 }
@@ -246,7 +247,7 @@ body.is-ready .bottom-dock {
   transition: transform 0.25s cubic-bezier(0, 0, 0.25, 1), opacity 0.25s ease;
 }
 .is-street-zoom .field-canvas {
-  opacity: 0.22;
+  opacity: calc(0.22 * var(--fly-fade, 1));
 }
 .is-street-zoom .snow-canvas {
   opacity: 0.85;

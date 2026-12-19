@@ -181,7 +181,8 @@ export async function fetchAlerts(lat: number, lon: number): Promise<Alert[]> {
     return alerts;
   }
 
-  const response = await fetch(`https://api.weather.gov/alerts/active?point=${key}`, {
+  const point = `${lat.toFixed(2)},${lon.toFixed(2)}`; // not `key`: NWS rejects the "US:" prefix
+  const response = await fetch(`https://api.weather.gov/alerts/active?point=${point}`, {
     headers: { Accept: 'application/geo+json' },
   });
   if (!response.ok) throw new Error(`NWS returned ${response.status}`);
