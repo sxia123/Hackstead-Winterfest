@@ -11,7 +11,7 @@ import type { AreaSaltSummary, AudienceMode, RoadCalculation, RoadScope } from '
 import { RISK_LEVELS } from '../weather/risk';
 import { ALL_STATES } from '../weather/saltCharts';
 import type { SaltMethod } from '../weather/saltCharts';
-import { getElement } from './dom';
+import { formatHour, getElement } from './dom';
 import { exportDispatchMatrixCsv } from './exportMatrix';
 import { addSlidingThumb, confettiFrom, countTo, flashSuccess, swapText, tiltAll } from './motion';
 import { renderRoadBadgeHtml } from './roadBadge';
@@ -67,6 +67,9 @@ const procColdEl = getElement('proc-cold', HTMLElement);
 const procPriorityEl = getElement('proc-priority', HTMLElement);
 const procSourceEl = getElement('proc-source', HTMLParagraphElement);
 const roadListEl = getElement('salt-road-list', HTMLUListElement);
+const peakNoteEl = getElement('salt-peak-note', HTMLDivElement);
+const peakTextEl = getElement('salt-peak-text', HTMLParagraphElement);
+const peakBtn = getElement('salt-peak-btn', HTMLButtonElement);
 
 let activeFilter: RoadFilter = 'all';
 let lastSummary: AreaSaltSummary | null = null;
@@ -82,6 +85,8 @@ export interface SaltCalculatorCallbacks {
   onScopeChange: (scope: RoadScope) => void;
   onFocusRoad: (roadId: number) => void;
   onFullTown: () => void;
+  /** Move the forecast timeline to this hour (used by the "peaks later" note). */
+  onJumpToHour: (hour: number) => void;
   onFullCounty: () => void;
   onOpenGuide: () => void;
   onRefresh: () => void;
@@ -103,6 +108,11 @@ export function setupSaltCalculator(callbacks: SaltCalculatorCallbacks): void {
 
   stateSelect.addEventListener('change', () => {
     callbacks.onStateChange(stateSelect.value || null);
+  });
+
+  peakBtn.addEventListener('click', () => {
+    const hour = Number(peakBtn.dataset.hour);
+    if (Number.isFinite(hour)) callbacks.onJumpToHour(hour);
   });
 
   scopeAllBtn.addEventListener('click', () => callbacks.onScopeChange('all'));
@@ -342,6 +352,8 @@ export function showSaltCalculator(
     swapText(kpiMedEl, `${summary.counts.medium} med · ${summary.hazardCount} zones`);
   }
 
+  renderPeakNote(summary, units, audience);
+
   // Contextual method explanation (Crew mode)
   if (summary.blendOnlyCount > 0) {
     methodHintEl.textContent = `${summary.blendOnlyCount} road(s) are too cold for straight NaCl — ${summary.procedure.agency} advises blends or traction sand.`;
@@ -382,6 +394,38 @@ export function showSaltCalculator(
   if (!panel.classList.contains('is-collapsed')) {
     renderRoadList(summary, units, audience);
   }
+}
+
+/**
+ * "Nothing needed right now" note. A bare "0 lb" looks broken when a storm is
+ * coming later (the Quick jump badge rates the worst of the next 24 h), so say
+ * when the roads will need attention and offer to jump the timeline there.
+ */
+function renderPeakNote(
+  summary: AreaSaltSummary,
+  units: UnitSystem,
+  audience: AudienceMode
+): void {
+  const peak = summary.peakAhead;
+  if (!peak) {
+    peakNoteEl.hidden = true;
+    return;
+  }
+  const when = formatHour(peak.time);
+  if (audience === 'crew') {
+    const total = formatSaltTotal(peak.totalSaltLb, peak.totalSaltKg, units);
+    const roadsWord = peak.treatRoadCount === 1 ? 'road' : 'roads';
+    peakTextEl.textContent =
+      peak.totalSaltLb > 0
+        ? `No salt needed at this hour. Salt needs peak around ${when}: ${total} on ${peak.treatRoadCount} ${roadsWord}.`
+        : `No salt needed at this hour. Risk peaks around ${when} (${peak.high} high, ${peak.medium} medium).`;
+  } else {
+    const risky = peak.high + peak.medium;
+    peakTextEl.textContent = `Roads look OK at this hour. Ice risk peaks around ${when}: ${risky} risky ${risky === 1 ? 'road' : 'roads'} (${peak.high} high).`;
+  }
+  peakBtn.textContent = `Jump to ${when}`;
+  peakBtn.dataset.hour = String(peak.hour);
+  peakNoteEl.hidden = false;
 }
 
 export function hideSaltCalculator(): void {

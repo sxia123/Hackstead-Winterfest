@@ -819,6 +819,10 @@ setupSaltCalculator({
     recalculateRoads();
   },
   onFocusRoad: (roadId) => roads.focusRoad(roadId, isSaltCalculatorOpen()),
+  onJumpToHour: (hour) => {
+    timeline.pause();
+    timeline.setHour(hour);
+  },
   onFullTown: () => {
     const pos = state.picked?.latlng ?? map.getCenter();
     void loadFullTown(pos.lat, pos.lng);
