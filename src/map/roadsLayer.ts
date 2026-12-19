@@ -125,7 +125,26 @@ export interface AreaSaltSummary {
   weatherSource: 'local' | 'coarse';
   forecastTime: Date;
   items: RoadCalculation[];
+  /**
+   * Only set when no road needs attention at the current hour: the later forecast
+   * hour when the most roads need salt (Crew) or are risky (Driver), so the panel
+   * can say "nothing needed now, but it peaks at Sun 7 PM" instead of a bare 0.
+   */
+  peakAhead: PeakAhead | null;
 }
+
+export interface PeakAhead {
+  hour: number;
+  time: Date;
+  totalSaltLb: number;
+  totalSaltKg: number;
+  treatRoadCount: number;
+  high: number;
+  medium: number;
+}
+
+/** How many roads to sample per hour when hunting for the peak hour (keeps big cities fast). */
+const PEAK_SCAN_SAMPLE = 1000;
 
 export interface RecalcOptions {
   method: SaltMethod;
@@ -158,6 +177,8 @@ interface DrawnRoad {
 
 export class RoadsLayer {
   private map: L.Map;
+  /** Cached peak-hour scan; cleared whenever a new set of roads is shown. */
+  private peakCache: { key: string; fromHour: number; result: PeakAhead | null } | null = null;
   private canvasRenderer: L.Canvas;
   private group = L.layerGroup();
   private drawn: DrawnRoad[] = [];
@@ -200,6 +221,7 @@ export class RoadsLayer {
     options: RecalcOptions
   ): AreaSaltSummary {
     this.clear();
+    this.peakCache = null;
     if (options.units) this.units = options.units;
     if (options.audience) this.audience = options.audience;
 
@@ -308,32 +330,13 @@ export class RoadsLayer {
         continue;
       }
 
-      const useLocal = localFc !== null && coversPoint(localFc, item.midLat, item.midLon);
-      if (useLocal) usedLocalCount++;
-      const report = useLocal
-        ? sampleLocalReport(localFc, hour, item.midLat, item.midLon)
-        : pointReport(fc, hour, item.midLat, item.midLon);
-
-      const baselineElevM =
-        report.modelElevationM !== undefined ? report.modelElevationM : item.gridElevM;
-      const { tempF: adjustedTempF, deltaF: tempDeltaF } = adjustTempForElevation(
-        report.tempF,
-        item.roadElevM,
-        baselineElevM
+      const { report, useLocal, adjustedTempF, tempDeltaF, assessment } = this.assessAt(
+        item,
+        fc,
+        hour,
+        localFc
       );
-
-      const assessment = assessRoadRisk({
-        tempF: adjustedTempF,
-        dewPointF: report.dewPointF,
-        windMph: report.windMph,
-        recentPrecipIn: report.recentPrecipIn,
-        freezingRain: report.freezingRain,
-        snowDepthIn: report.snowDepthIn,
-        shortwaveRadiationWm2: report.shortwaveRadiationWm2,
-        soilTempF: report.soilTempF,
-        isBridge: item.road.isBridge,
-        isSteep: item.isSteep,
-      });
+      if (useLocal) usedLocalCount++;
 
       const score = assessment.score;
       const level = assessment.level;
@@ -397,15 +400,13 @@ export class RoadsLayer {
         reasons.push(`Steep grade (~${item.gradePct.toFixed(1)}% slope)`);
       }
 
-      const salt = calculateSaltRate(procedure, assessment.surfaceTempF, level, {
-        method: options.method,
-        freezingRain: report.freezingRain,
-        isPriorityRoute: PRIORITY_TYPES.has(item.road.type),
-        isBridgeOrSteep: assessment.bridgeCooled || assessment.steepAmplified,
-      });
-
-      const roadSaltLb = Math.round(salt.lbPerLaneMile * item.laneMiles);
-      const roadSaltKg = Math.round(salt.kgPerLaneKm * item.laneKm);
+      const { salt, roadSaltLb, roadSaltKg } = this.saltFor(
+        item,
+        procedure,
+        assessment,
+        report.freezingRain,
+        options.method
+      );
 
       const levelWeight = level === 'high' ? 300 : level === 'medium' ? 150 : 0;
       const priorityScore =
@@ -483,6 +484,13 @@ export class RoadsLayer {
     items.sort((a, b) => b.priorityScore - a.priorityScore);
 
     const hIdx = Math.max(0, Math.min(fc.times.length - 1, Math.round(hour)));
+    const audience = options.audience ?? this.audience;
+    const nothingNow =
+      items.length > 0 &&
+      (audience === 'crew' ? treatRoadCount === 0 : counts.high + counts.medium === 0);
+    const peakAhead = nothingNow
+      ? this.findPeakAhead(fc, hour, localFc, procedure, options.method, roadScope, audience)
+      : null;
     return {
       counts,
       roadsCount: items.length,
@@ -502,7 +510,152 @@ export class RoadsLayer {
       weatherSource: usedLocalCount > 0 ? 'local' : 'coarse',
       forecastTime: fc.times[hIdx] ?? new Date(),
       items,
+      peakAhead,
     };
+  }
+
+  /** Weather at a road for one forecast hour, corrected for elevation, plus its ice-risk assessment. */
+  private assessAt(item: DrawnRoad, fc: Forecast, hour: number, localFc: LocalForecast | null) {
+    const useLocal = localFc !== null && coversPoint(localFc, item.midLat, item.midLon);
+    const report = useLocal
+      ? sampleLocalReport(localFc, hour, item.midLat, item.midLon)
+      : pointReport(fc, hour, item.midLat, item.midLon);
+
+    const baselineElevM =
+      report.modelElevationM !== undefined ? report.modelElevationM : item.gridElevM;
+    const { tempF: adjustedTempF, deltaF: tempDeltaF } = adjustTempForElevation(
+      report.tempF,
+      item.roadElevM,
+      baselineElevM
+    );
+
+    const assessment = assessRoadRisk({
+      tempF: adjustedTempF,
+      dewPointF: report.dewPointF,
+      windMph: report.windMph,
+      recentPrecipIn: report.recentPrecipIn,
+      freezingRain: report.freezingRain,
+      snowDepthIn: report.snowDepthIn,
+      shortwaveRadiationWm2: report.shortwaveRadiationWm2,
+      soilTempF: report.soilTempF,
+      isBridge: item.road.isBridge,
+      isSteep: item.isSteep,
+    });
+    return { report, useLocal, adjustedTempF, tempDeltaF, assessment };
+  }
+
+  /** State/provincial salt rate for one road, and how much that is for the road's lane-miles. */
+  private saltFor(
+    item: DrawnRoad,
+    procedure: StateProcedure,
+    assessment: ReturnType<typeof assessRoadRisk>,
+    freezingRain: boolean,
+    method: SaltMethod
+  ) {
+    const salt = calculateSaltRate(procedure, assessment.surfaceTempF, assessment.level, {
+      method,
+      freezingRain,
+      isPriorityRoute: PRIORITY_TYPES.has(item.road.type),
+      isBridgeOrSteep: assessment.bridgeCooled || assessment.steepAmplified,
+    });
+    return {
+      salt,
+      roadSaltLb: Math.round(salt.lbPerLaneMile * item.laneMiles),
+      roadSaltKg: Math.round(salt.kgPerLaneKm * item.laneKm),
+    };
+  }
+
+  /**
+   * Find the later forecast hour when these roads need the most salt (Crew) or have the
+   * most risky roads (Driver). To stay fast on big cities it first scores a sample of up to
+   * PEAK_SCAN_SAMPLE roads for every hour, then does one exact pass over all roads at the
+   * winning hour. Cached until the roads, scope, method, state or mode change.
+   */
+  private findPeakAhead(
+    fc: Forecast,
+    hour: number,
+    localFc: LocalForecast | null,
+    procedure: StateProcedure,
+    method: SaltMethod,
+    roadScope: RoadScope,
+    audience: AudienceMode
+  ): PeakAhead | null {
+    const key = `${method}|${roadScope}|${procedure.code}|${audience}`;
+    const cached = this.peakCache;
+    if (cached && cached.key === key && cached.fromHour <= hour) {
+      // A cached peak still ahead of us is still the answer. "Nothing ahead" stays true too.
+      if (cached.result === null || cached.result.hour > hour) return cached.result;
+    }
+
+    const included = this.drawn.filter(
+      (item) => roadScope === 'all' || isCountySalted(item.road)
+    );
+    const maxH = fc.times.length - 1;
+    const firstH = Math.floor(hour) + 1;
+    let result: PeakAhead | null = null;
+
+    if (included.length > 0 && firstH <= maxH) {
+      const stride = Math.max(1, Math.ceil(included.length / PEAK_SCAN_SAMPLE));
+      let bestHour = -1;
+      let bestValue = 0;
+      for (let h = firstH; h <= maxH; h++) {
+        let value = 0;
+        for (let i = 0; i < included.length; i += stride) {
+          const item = included[i];
+          const { report, assessment } = this.assessAt(item, fc, h, localFc);
+          if (audience === 'crew') {
+            const { salt, roadSaltLb } = this.saltFor(
+              item,
+              procedure,
+              assessment,
+              report.freezingRain,
+              method
+            );
+            if (salt.status === 'treat') value += roadSaltLb;
+          } else if (assessment.level !== 'low') {
+            value += 1;
+          }
+        }
+        if (value > bestValue) {
+          bestValue = value;
+          bestHour = h;
+        }
+      }
+
+      if (bestHour >= 0) {
+        // Exact totals at the peak hour, over every included road.
+        const peak: PeakAhead = {
+          hour: bestHour,
+          time: fc.times[bestHour] ?? new Date(),
+          totalSaltLb: 0,
+          totalSaltKg: 0,
+          treatRoadCount: 0,
+          high: 0,
+          medium: 0,
+        };
+        for (const item of included) {
+          const { report, assessment } = this.assessAt(item, fc, bestHour, localFc);
+          if (assessment.level === 'high') peak.high++;
+          else if (assessment.level === 'medium') peak.medium++;
+          const { salt, roadSaltLb, roadSaltKg } = this.saltFor(
+            item,
+            procedure,
+            assessment,
+            report.freezingRain,
+            method
+          );
+          if (salt.status === 'treat') {
+            peak.treatRoadCount++;
+            peak.totalSaltLb += roadSaltLb;
+            peak.totalSaltKg += roadSaltKg;
+          }
+        }
+        result = peak;
+      }
+    }
+
+    this.peakCache = { key, fromHour: hour, result };
+    return result;
   }
 
   /** Center on a road and open its popup in the visible map area. */
