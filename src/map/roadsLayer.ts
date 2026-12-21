@@ -131,6 +131,12 @@ export interface AreaSaltSummary {
    * can say "nothing needed now, but it peaks at Sun 7 PM" instead of a bare 0.
    */
   peakAhead: PeakAhead | null;
+  /**
+   * What salting EVERY road would take, at the average rate of the roads that do need
+   * salt. Shows how much skipping low-risk roads cuts. Null when there is nothing to
+   * skip or nothing to salt.
+   */
+  saltEveryRoad: { totalLb: number; totalKg: number; skippedRoads: number } | null;
 }
 
 export interface PeakAhead {
@@ -305,6 +311,9 @@ export class RoadsLayer {
     const items: RoadCalculation[] = [];
     let treatRoadCount = 0;
     let blendOnlyCount = 0;
+    let treatLaneMiles = 0;
+    let skipLaneMiles = 0;
+    let skipCount = 0;
     let hazardCount = 0;
     let countyRoadsCount = 0;
     let excludedByScopeCount = 0;
@@ -473,10 +482,14 @@ export class RoadsLayer {
       totalLaneKm += item.laneKm;
       if (salt.status === 'treat') {
         treatRoadCount++;
+        treatLaneMiles += item.laneMiles;
         totalSaltLb += roadSaltLb;
         totalSaltKg += roadSaltKg;
       } else if (salt.status === 'blend_only') {
         blendOnlyCount++;
+      } else {
+        skipCount++;
+        skipLaneMiles += item.laneMiles;
       }
       items.push(calc);
     }
@@ -491,6 +504,17 @@ export class RoadsLayer {
     const peakAhead = nothingNow
       ? this.findPeakAhead(fc, hour, localFc, procedure, options.method, roadScope, audience)
       : null;
+    // Same average rate, spread over the skipped roads too. Roads too cold for plain
+    // salt are left out of both sides, so they can't make the saving look bigger.
+    const everyRoadFactor = treatLaneMiles > 0 ? (treatLaneMiles + skipLaneMiles) / treatLaneMiles : 1;
+    const saltEveryRoad =
+      totalSaltLb > 0 && skipCount > 0
+        ? {
+            totalLb: totalSaltLb * everyRoadFactor,
+            totalKg: totalSaltKg * everyRoadFactor,
+            skippedRoads: skipCount,
+          }
+        : null;
     return {
       counts,
       roadsCount: items.length,
@@ -511,6 +535,7 @@ export class RoadsLayer {
       forecastTime: fc.times[hIdx] ?? new Date(),
       items,
       peakAhead,
+      saltEveryRoad,
     };
   }
 

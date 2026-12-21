@@ -23,9 +23,13 @@ const FORECAST_HOURS = 48;
 const TIMEOUT_MS = 10000;
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 12;
+const GRID_SIDE = 3;
+export const LOCAL_FIELDS =
+  'temperature_2m,dew_point_2m,precipitation,snowfall,snow_depth,weather_code,' +
+  'wind_speed_10m,shortwave_radiation,soil_temperature_0cm';
 const FREEZING_CODES = new Set([56, 57, 66, 67]);
 
-interface RawLocalPoint {
+export interface RawLocalPoint {
   elevation?: number;
   hourly: {
     time: string[];
@@ -68,8 +72,8 @@ export interface LocalForecast {
 
 const memCache = new Map<string, LocalForecast>();
 
-/** Fetch a high-resolution 3x3 local forecast covering `box` (cached for 30 min). */
-export async function fetchLocalForecast(box: BoundingBox): Promise<LocalForecast | null> {
+/** The 3x3 grid we ask about for `box`: its edges, and the 9 points row by row. */
+export function localGrid(box: BoundingBox): BoundingBox & { lats: string[]; lons: string[] } {
   // Pad tiny boxes so the 3x3 grid spans at least ~0.04° (~4 km) across the area.
   const midLat = (box.south + box.north) / 2;
   const midLon = (box.west + box.east) / 2;
@@ -80,6 +84,22 @@ export async function fetchLocalForecast(box: BoundingBox): Promise<LocalForecas
   const north = roundCoord(midLat + latSpan / 2);
   const west = roundCoord(midLon - lonSpan / 2);
   const east = roundCoord(midLon + lonSpan / 2);
+  const lats: string[] = [];
+  const lons: string[] = [];
+  for (let r = 0; r < GRID_SIDE; r++) {
+    const lat = south + ((north - south) * r) / (GRID_SIDE - 1);
+    for (let c = 0; c < GRID_SIDE; c++) {
+      const lon = west + ((east - west) * c) / (GRID_SIDE - 1);
+      lats.push(lat.toFixed(4));
+      lons.push(lon.toFixed(4));
+    }
+  }
+  return { south, north, west, east, lats, lons };
+}
+
+/** Fetch a high-resolution 3x3 local forecast covering `box` (cached for 30 min). */
+export async function fetchLocalForecast(box: BoundingBox): Promise<LocalForecast | null> {
+  const { south, north, west, east, lats, lons } = localGrid(box);
   const key = `${south},${west},${north},${east}`;
 
   const hit = memCache.get(key);
@@ -88,25 +108,12 @@ export async function fetchLocalForecast(box: BoundingBox): Promise<LocalForecas
   }
 
   return dedupeInflight(`local:${key}`, async () => {
-    const rows = 3;
-    const cols = 3;
-    const lats: string[] = [];
-    const lons: string[] = [];
-    for (let r = 0; r < rows; r++) {
-      const lat = south + ((north - south) * r) / (rows - 1);
-      for (let c = 0; c < cols; c++) {
-        const lon = west + ((east - west) * c) / (cols - 1);
-        lats.push(lat.toFixed(4));
-        lons.push(lon.toFixed(4));
-      }
-    }
-
+    const rows = GRID_SIDE;
+    const cols = GRID_SIDE;
     const params = new URLSearchParams({
       latitude: lats.join(','),
       longitude: lons.join(','),
-      hourly:
-        'temperature_2m,dew_point_2m,precipitation,snowfall,snow_depth,weather_code,' +
-        'wind_speed_10m,shortwave_radiation,soil_temperature_0cm',
+      hourly: LOCAL_FIELDS,
       forecast_hours: String(FORECAST_HOURS),
       temperature_unit: 'fahrenheit',
       wind_speed_unit: 'mph',
@@ -139,7 +146,7 @@ export async function fetchLocalForecast(box: BoundingBox): Promise<LocalForecas
     }
     if (!points) return null;
 
-    const built = buildLocalForecast(points, south, north, west, east, rows, cols);
+    const built = buildLocalForecast(points, { south, north, west, east });
     if (memCache.size >= MAX_CACHE_ENTRIES) {
       const oldestKey = memCache.keys().next().value;
       if (oldestKey) memCache.delete(oldestKey);
@@ -357,17 +364,16 @@ export function localPointSeries(local: LocalForecast, lat: number, lon: number)
   return { times: local.times, tempF, windMph, snowIn, snowDepthIn, freezingRain, iceRisk };
 }
 
-function buildLocalForecast(
+/** Work out risk for every hour from `now` on. A storm replay passes the storm's start. */
+export function buildLocalForecast(
   points: RawLocalPoint[],
-  south: number,
-  north: number,
-  west: number,
-  east: number,
-  rows: number,
-  cols: number
+  { south, north, west, east }: BoundingBox,
+  now = Date.now()
 ): LocalForecast {
+  const rows = GRID_SIDE;
+  const cols = GRID_SIDE;
   const allTimes = points[0].hourly.time.map((t) => new Date(t + 'Z'));
-  const currentHour = new Date();
+  const currentHour = new Date(now);
   currentHour.setUTCMinutes(0, 0, 0);
   let first = allTimes.findIndex((t) => t.getTime() >= currentHour.getTime());
   if (first < 0) first = 0;

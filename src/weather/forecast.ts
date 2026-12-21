@@ -114,13 +114,14 @@ interface CachedRegionPoints {
   windSpeed: number[][];
 }
 
-interface CachedForecast {
+/** The map-wide forecast as downloaded, before risk is worked out. */
+export interface CachedForecast {
   fetchedAt: number;
   times: string[];
   regions: CachedRegionPoints[];
 }
 
-interface RegionCellQuery {
+export interface RegionCellQuery {
   regionIndex: number;
   cellIndex: number;
   lat: number;
@@ -181,14 +182,20 @@ async function fetchFreshForecast(): Promise<CachedForecast> {
   return fetchFromMetNoFallback();
 }
 
-async function fetchFromOpenMeteo(): Promise<CachedForecast> {
+/**
+ * Download the map-wide forecast. `requestPoints` can be swapped so
+ * scripts/save-storm.mjs can ask for a past date on the very same grid.
+ */
+export async function fetchFromOpenMeteo(
+  requestPoints: (chunk: RegionCellQuery[]) => Promise<OpenMeteoPoint[]> = requestChunk
+): Promise<CachedForecast> {
   const cells = allLandCells();
   const chunks: RegionCellQuery[][] = [];
   for (let i = 0; i < cells.length; i += POINTS_PER_REQUEST) {
     chunks.push(cells.slice(i, i + POINTS_PER_REQUEST));
   }
 
-  const responses = await Promise.all(chunks.map(requestChunk));
+  const responses = await Promise.all(chunks.map((chunk) => requestPoints(chunk)));
   const points = responses.flat();
 
   const regionBuckets: CachedRegionPoints[] = FORECAST_REGIONS.map((reg) => ({
@@ -223,7 +230,7 @@ async function fetchFromOpenMeteo(): Promise<CachedForecast> {
   };
 }
 
-interface OpenMeteoPoint {
+export interface OpenMeteoPoint {
   hourly: {
     time: string[];
     temperature_2m: number[];
@@ -424,8 +431,8 @@ function interpolateAnchors(
   return { tempF, dewPointF, precipIn, snowfallIn, windMph, code };
 }
 
-function buildForecast(raw: CachedForecast): Forecast {
-  const now = Date.now();
+/** Work out risk for every hour from `now` on. A storm replay passes the storm's start. */
+export function buildForecast(raw: CachedForecast, now = Date.now()): Forecast {
   const timesMs = raw.times.map((iso) => Date.parse(`${iso}Z`));
   let start = 0;
   for (let i = 0; i < timesMs.length; i++) {

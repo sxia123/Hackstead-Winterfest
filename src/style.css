@@ -727,6 +727,24 @@ body.commute-open #commute-btn svg {
   color: var(--text);
   opacity: 0.9;
 }
+.demo-menu__replay {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  margin-top: 4px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 0;
+  background: var(--panel-hover);
+  text-align: left;
+}
+.demo-menu__replay:hover {
+  filter: brightness(1.08);
+}
+.demo-menu__replay .demo-menu__title {
+  color: var(--accent);
+}
 .demo-menu__divider {
   padding: 6px 10px 2px;
   font-size: 11px;
@@ -2028,6 +2046,42 @@ body.commute-open #commute-btn svg {
 }
 
 /* "Nothing needed now, peaks later" note under the KPI tiles */
+.salt-compare {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-hover);
+}
+.salt-compare__head {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.salt-compare__head strong {
+  font-size: 15px;
+  color: var(--text);
+}
+/* Whole bar = salting every road; filled part = what this plan uses. */
+.salt-compare__bar {
+  height: 6px;
+  margin: 8px 0;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.salt-compare__bar span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 0.5s ease;
+}
+.salt-compare__text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
 .salt-peak-note {
   flex: none;
   display: flex;
@@ -2950,6 +3004,8 @@ body.commute-open #commute-btn svg {
   display: grid;
   place-items: center;
   padding: 16px;
+  overflow-y: auto; /* taller than a phone screen */
+  overscroll-behavior: contain;
   background: var(--scrim);
   backdrop-filter: blur(4px);
 }
@@ -4650,4 +4706,162 @@ details[open] > summary .m-plus {
 }
 .tutorial__btn--primary:hover {
   filter: brightness(1.08);
+}
+
+/* ---------- Storm replay banner ---------- */
+
+.replay-bar {
+  position: fixed;
+  z-index: 1010;
+  top: calc(100px + var(--safe-top));
+  left: 8px;
+  right: 8px;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: var(--panel-solid);
+  border: 1px solid var(--amber-line);
+  box-shadow: var(--shadow);
+}
+.replay-bar__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.replay-bar__title {
+  margin: 0;
+  font-size: 13px;
+}
+.replay-bar__tag {
+  margin-right: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+.replay-bar__exit {
+  flex: none;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-strong);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.replay-bar__text {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.replay-bar__text a {
+  color: var(--accent);
+}
+.is-replay .toast {
+  top: calc(160px + var(--safe-top));
+}
+@media (max-width: 759px) {
+  /* The road panel covers most of a phone, so keep the banner to its title then. */
+  .salt-open .replay-bar__text {
+    display: none;
+  }
+}
+/* Same when the spot card is open, so both fit. */
+body:has(.info-card:not([hidden])) .replay-bar__text {
+  display: none;
+}
+@media (min-width: 760px) {
+  .replay-bar {
+    top: 72px;
+    left: 14px;
+    right: auto;
+    width: min(364px, calc(100vw - 446px)); /* stop short of the road panel */
+  }
+  .is-replay .info-card {
+    top: 142px;
+    max-height: calc(100vh - 242px);
+  }
+  .is-replay .toast {
+    top: 72px;
+  }
+}
+
+/* ---------- What we checked ---------- */
+
+.checks h3 {
+  margin: 14px 0 4px;
+  font-size: 13.5px;
+}
+.checks ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.checks li + li {
+  margin-top: 4px;
+}
+
+/* ---------- Printed crew sheet ---------- */
+
+.crew-sheet {
+  display: none;
+}
+@media print {
+  body > *:not(.crew-sheet) {
+    display: none !important;
+  }
+  html,
+  body {
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+  .crew-sheet {
+    display: block;
+    color: #000;
+    font-size: 10pt;
+    line-height: 1.35;
+  }
+  .crew-sheet h1 {
+    margin: 0 0 2pt;
+    font-size: 16pt;
+  }
+  .crew-sheet p {
+    margin: 0 0 6pt;
+  }
+  .crew-sheet__replay {
+    padding: 4pt 6pt;
+    border: 1.5pt solid #000;
+    font-weight: 700;
+  }
+  .crew-sheet__total {
+    font-size: 12pt;
+    font-weight: 700;
+  }
+  .crew-sheet table {
+    width: 100%;
+    margin-bottom: 6pt;
+    border-collapse: collapse;
+  }
+  .crew-sheet th,
+  .crew-sheet td {
+    padding: 3pt 5pt;
+    border-bottom: 0.5pt solid #999;
+    text-align: left;
+  }
+  .crew-sheet tr {
+    break-inside: avoid;
+  }
+  .crew-sheet td:last-child {
+    font-size: 13pt;
+    line-height: 1;
+  }
+  .crew-sheet__note {
+    font-size: 8pt;
+  }
 }

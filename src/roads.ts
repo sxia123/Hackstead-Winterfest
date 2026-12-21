@@ -103,10 +103,13 @@ const cache = new Map<string, Road[]>();
 const STORAGE_PREFIX = 'roads-cache-v4:';
 const STORAGE_MAX_KEYS = 8;
 
-/** Fetch drivable roads inside a bounding box. Use fullArea or countyOnly for larger borders. */
+/**
+ * Fetch drivable roads inside a bounding box. Use fullArea or countyOnly for larger borders.
+ * If the box is over the size limit, only part of it loads: the part around `center`.
+ */
 export async function fetchRoads(
   box: BoundingBox,
-  options: { fullArea?: boolean; countyOnly?: boolean } = {}
+  options: { fullArea?: boolean; countyOnly?: boolean; center?: { lat: number; lon: number } } = {}
 ): Promise<{ roads: Road[]; clamped: boolean }> {
   const fullArea = Boolean(options.fullArea);
   const countyOnly = Boolean(options.countyOnly);
@@ -121,7 +124,7 @@ export async function fetchRoads(
       ? FULL_AREA_LIMITS.maxLonSpan
       : MAX_LON_SPAN;
 
-  const { box: queryBox, clamped } = clampBox(box, maxLat, maxLon);
+  const { box: queryBox, clamped } = clampBox(box, maxLat, maxLon, options.center);
   const key = `${countyOnly ? 'county:' : 'all:'}${cacheKey(queryBox)}`;
 
   const memHit = cache.get(key);
@@ -135,60 +138,68 @@ export async function fetchRoads(
 
   return dedupeInflight(`roads:${key}`, async () => {
     consumeQuota('roads');
-
-    const bbox = `${queryBox.south.toFixed(4)},${queryBox.west.toFixed(4)},${queryBox.north.toFixed(4)},${queryBox.east.toFixed(4)}`;
-    const overpassTimeoutSec = fullArea || countyOnly ? 28 : 18;
-    const httpTimeoutMs = fullArea || countyOnly ? FULL_AREA_TIMEOUT_MS : SERVER_TIMEOUT_MS;
-
-    let query: string;
-    if (countyOnly) {
-      // County-wide optimization: skip residential side streets and Interstates on the server
-      // so full-county highway networks stay fast and compact on public Overpass mirrors.
-      const countyPattern = `^(${COUNTY_QUERY_TYPES.join('|')})(_link)?$`;
-      query =
-        `[out:json][timeout:${overpassTimeoutSec}];(` +
-        `way["highway"~"${countyPattern}"](${bbox});` +
-        `way["highway"]["ref"~"^(CR|Co\\\\.?\\\\s*Rd|County|CSAH|CTH|CH)[\\\\s-]",i](${bbox});` +
-        `);out geom qt;`;
-    } else {
-      const typePattern = `^(${ROAD_TYPES.join('|')})(_link)?$`;
-      query = `[out:json][timeout:${overpassTimeoutSec}];(way["highway"~"${typePattern}"](${bbox});node(w)["highway"="motorway_junction"];);out geom qt;`;
-    }
-
-    const json = await queryOverpass(query, httpTimeoutMs);
-
-    // Index motorway_junction nodes and parent motorway/trunk refs by coordinate
-    // so exit ramps can inherit their exit number and parent Interstate ref.
-    const junctionByCoord = new Map<string, string>();
-    for (const el of json.elements) {
-      if (isJunctionNode(el) && el.tags?.ref) {
-        junctionByCoord.set(coordKey(el.lat, el.lon), el.tags.ref);
-      }
-    }
-
-    const ways = json.elements.filter(isWayWithGeometry);
-    const roads = buildRoads(ways, junctionByCoord);
-
+    const roads = await downloadRoads(queryBox, { fullArea, countyOnly });
     cache.set(key, roads);
     writeStoredRoads(key, roads);
     return { roads, clamped };
   });
 }
 
-function clampBox(
+/** Ask OpenStreetMap for the roads in a box. No caching or limits: the site uses fetchRoads(). */
+export async function downloadRoads(
+  queryBox: BoundingBox,
+  { fullArea = false, countyOnly = false }: { fullArea?: boolean; countyOnly?: boolean } = {}
+): Promise<Road[]> {
+  const bbox = `${queryBox.south.toFixed(4)},${queryBox.west.toFixed(4)},${queryBox.north.toFixed(4)},${queryBox.east.toFixed(4)}`;
+  const overpassTimeoutSec = fullArea || countyOnly ? 28 : 18;
+  const httpTimeoutMs = fullArea || countyOnly ? FULL_AREA_TIMEOUT_MS : SERVER_TIMEOUT_MS;
+
+  let query: string;
+  if (countyOnly) {
+    // County-wide optimization: skip residential side streets and Interstates on the server
+    // so full-county highway networks stay fast and compact on public Overpass mirrors.
+    const countyPattern = `^(${COUNTY_QUERY_TYPES.join('|')})(_link)?$`;
+    query =
+      `[out:json][timeout:${overpassTimeoutSec}];(` +
+      `way["highway"~"${countyPattern}"](${bbox});` +
+      `way["highway"]["ref"~"^(CR|Co\\\\.?\\\\s*Rd|County|CSAH|CTH|CH)[\\\\s-]",i](${bbox});` +
+      `);out geom qt;`;
+  } else {
+    const typePattern = `^(${ROAD_TYPES.join('|')})(_link)?$`;
+    query = `[out:json][timeout:${overpassTimeoutSec}];(way["highway"~"${typePattern}"](${bbox});node(w)["highway"="motorway_junction"];);out geom qt;`;
+  }
+
+  const json = await queryOverpass(query, httpTimeoutMs);
+
+  // Index motorway_junction nodes and parent motorway/trunk refs by coordinate
+  // so exit ramps can inherit their exit number and parent Interstate ref.
+  const junctionByCoord = new Map<string, string>();
+  for (const el of json.elements) {
+    if (isJunctionNode(el) && el.tags?.ref) {
+      junctionByCoord.set(coordKey(el.lat, el.lon), el.tags.ref);
+    }
+  }
+
+  const ways = json.elements.filter(isWayWithGeometry);
+  return buildRoads(ways, junctionByCoord);
+}
+
+export function clampBox(
   box: BoundingBox,
   maxLat: number,
-  maxLon: number
+  maxLon: number,
+  center = { lat: (box.south + box.north) / 2, lon: (box.west + box.east) / 2 }
 ): { box: BoundingBox; clamped: boolean } {
   const latSpan = box.north - box.south;
   const lonSpan = box.east - box.west;
   if (latSpan <= maxLat && lonSpan <= maxLon) {
     return { box, clamped: false };
   }
-  const cLat = (box.south + box.north) / 2;
-  const cLon = (box.west + box.east) / 2;
   const halfLat = Math.min(latSpan, maxLat) / 2;
   const halfLon = Math.min(lonSpan, maxLon) / 2;
+  // Stay around the chosen spot, but don't reach past the edge of the area.
+  const cLat = Math.min(box.north - halfLat, Math.max(box.south + halfLat, center.lat));
+  const cLon = Math.min(box.east - halfLon, Math.max(box.west + halfLon, center.lon));
   return {
     clamped: true,
     box: {

@@ -7,6 +7,7 @@ import 'leaflet/dist/leaflet.css';
 import '@fontsource-variable/inter';
 import './style.css';
 
+import { loadSavedTown } from './geo/savedTowns';
 import {
   fetchCountyBoundary,
   fetchTownBoundary,
@@ -21,11 +22,13 @@ import type { AudienceMode, RoadScope } from './map/roadsLayer';
 import { SnowCanvas } from './map/snowCanvas';
 import { computeView } from './map/view';
 import type { ViewGeometry } from './map/view';
-import { FULL_AREA_LIMITS, fetchRoads } from './roads';
+import { FULL_AREA_LIMITS, clampBox, fetchRoads } from './roads';
+import type { BoundingBox } from './roads';
 import { setAlertIndicator, setupAlertIndicator } from './ui/alertIndicator';
 import { hideBootScreen, setBootStatus } from './ui/bootScreen';
 import { setupCommutePanel } from './ui/commute';
-import { getElement } from './ui/dom';
+import { fillChecks } from './ui/checks';
+import { getElement, setReplayTimes } from './ui/dom';
 import { hideGuide, isGuideOpen, setupGuide, showGuide } from './ui/guide';
 import { fillIcons } from './ui/icons';
 import {
@@ -76,6 +79,8 @@ import type { UnitSystem } from './ui/units';
 import { DEMO_PRESETS, evaluateSpot, findActiveStormTarget } from './weather/demoSpots';
 import { fetchRoadElevations } from './weather/elevation';
 import { loadForecast, pointReport, pointSeries } from './weather/forecast';
+import { STORMS, loadStorm } from './weather/stormReplay';
+import type { StormReplay } from './weather/stormReplay';
 import type { Forecast, PointReport, PointSeries } from './weather/forecast';
 import { LAYERS } from './weather/layers';
 import type { LayerId } from './weather/layers';
@@ -149,6 +154,8 @@ let areaOutline: L.Polygon | null = null;
 const state = {
   forecast: null as Forecast | null,
   localForecast: null as LocalForecast | null,
+  /** Set while replaying a past storm. `live` is what to go back to. */
+  replay: null as { storm: StormReplay; live: Forecast } | null,
   layer: 'ice' as LayerId,
   hour: 0,
   view: null as ViewGeometry | null,
@@ -198,6 +205,8 @@ const commute = setupCommutePanel(
 commuteBtn.addEventListener('click', () => {
   if (commute.isOpen()) {
     commute.close();
+  } else if (state.replay) {
+    showToast('Route checks use today\u2019s weather. Tap "Back to live" first.', { durationMs: 4500 });
   } else {
     hideInfoCard();
     if (window.innerWidth < 760) {
@@ -492,8 +501,9 @@ async function resolveSpotTownName(latlng: L.LatLng): Promise<void> {
 }
 
 async function upgradeSpotLocalForecast(lat: number, lon: number): Promise<void> {
-  if (state.localForecast && coversPoint(state.localForecast, lat, lon)) return;
   const reqId = ++spotLocalReq;
+  if (state.replay) return; // only the live forecast has a sharper version to fetch
+  if (state.localForecast && coversPoint(state.localForecast, lat, lon)) return;
   // Placeholder shimmer on the numbers until the sharper forecast arrives.
   setInfoCardLoading(true);
   const local = await fetchSpotLocalForecast(lat, lon);
@@ -542,6 +552,7 @@ function refreshInfoCard(): void {
 async function checkAlerts(latlng: L.LatLng): Promise<void> {
   const id = ++alertCheck;
   setAlertIndicator(null);
+  if (state.replay) return; // today's alerts would be confusing next to an old storm
   try {
     const alerts = await fetchAlerts(latlng.lat, latlng.lng);
     if (id === alertCheck) setAlertIndicator(alerts);
@@ -602,6 +613,12 @@ getElement('guide-btn', HTMLButtonElement).addEventListener('click', () => {
 });
 
 function openGuide(): void {
+  if (state.replay) {
+    showToast('Alerts and safety steps use today\u2019s weather. Tap "Back to live" first.', {
+      durationMs: 4500,
+    });
+    return;
+  }
   const fc = state.forecast;
   if (!fc) {
     showToast('Forecast is still loading. Try again in a moment.', { durationMs: 3000 });
@@ -691,9 +708,14 @@ const demoHomeSub = getElement('demo-home-sub', HTMLSpanElement);
 const demoStormBtn = getElement('demo-storm-btn', HTMLButtonElement);
 const demoStormSub = getElement('demo-storm-sub', HTMLSpanElement);
 const demoPresetsEl = getElement('demo-presets', HTMLDivElement);
+const demoReplaySub = getElement('demo-replay-sub', HTMLSpanElement);
 
 function renderDemoMenu(): void {
-  const fc = state.forecast;
+  // The menu always describes today, even while a replay is on the map.
+  const fc = state.replay?.live ?? state.forecast;
+  const hour = state.replay ? 0 : state.hour;
+  const storm = STORMS[0];
+  demoReplaySub.textContent = `${storm.name} · ${storm.dates}`;
   if (state.home) {
     demoHomeBtn.hidden = false;
     demoHomeSub.textContent = state.home.name;
@@ -702,13 +724,13 @@ function renderDemoMenu(): void {
   }
 
   if (fc) {
-    const storm = findActiveStormTarget(fc, state.hour);
-    const tempStr = formatTemp(storm.tempF, state.units);
-    const snowStr = formatInches(storm.snowRateIn, state.units);
+    const active = findActiveStormTarget(fc, hour);
+    const tempStr = formatTemp(active.tempF, state.units);
+    const snowStr = formatInches(active.snowRateIn, state.units);
     demoStormSub.classList.remove('shimmer-text');
-    demoStormSub.textContent = storm.hasActiveRisk
-      ? `${storm.name} · ${tempStr}${storm.snowRateIn >= 0.3 ? ` · ${snowStr} snow` : ''}`
-      : `Calm US forecast — jump to ${storm.name}`;
+    demoStormSub.textContent = active.hasActiveRisk
+      ? `${active.name} · ${tempStr}${active.snowRateIn >= 0.3 ? ` · ${snowStr} snow` : ''}`
+      : `Calm US forecast — jump to ${active.name}`;
   } else {
     demoStormSub.classList.add('shimmer-text');
     demoStormSub.textContent = 'Waiting for US forecast…';
@@ -734,7 +756,7 @@ function renderDemoMenu(): void {
       const badge = document.createElement('span');
       badge.className = 'demo-menu__badge';
       if (fc) {
-        const cond = evaluateSpot(fc, state.hour, preset.lat, preset.lon);
+        const cond = evaluateSpot(fc, hour, preset.lat, preset.lon);
         badge.dataset.tone = cond.tone;
         badge.textContent = `${formatTemp(cond.tempF, state.units)} · ${
           cond.freezingRain
@@ -754,6 +776,8 @@ function renderDemoMenu(): void {
       btn.append(left, badge);
       btn.addEventListener('click', () => {
         closeDemoMenu();
+        exitReplay();
+        void loadSavedTown(preset.lat, preset.lon); // get its road map ready while we fly there
         jumpToPlace(preset.name, preset.lat, preset.lon, preset.zoom);
       });
       return btn;
@@ -789,12 +813,14 @@ demoBtn.addEventListener('click', () => {
 
 demoHomeBtn.addEventListener('click', () => {
   closeDemoMenu();
+  exitReplay();
   if (!state.home) return;
   jumpToPlace(state.home.name, state.home.lat, state.home.lon, state.home.zoom);
 });
 
 demoStormBtn.addEventListener('click', () => {
   closeDemoMenu();
+  exitReplay();
   if (!state.forecast) {
     showToast('Forecast is still loading. Try again in a moment.', { durationMs: 3000 });
     return;
@@ -808,6 +834,96 @@ document.addEventListener('pointerdown', (event) => {
     closeDemoMenu();
   }
 });
+
+// ---------- Storm replay ----------
+
+const replayBar = getElement('replay-bar', HTMLDivElement);
+const replaySource = getElement('replay-source', HTMLAnchorElement);
+
+getElement('demo-replay-btn', HTMLButtonElement).addEventListener('click', () => {
+  closeDemoMenu();
+  void startReplay();
+});
+getElement('replay-exit', HTMLButtonElement).addEventListener('click', () => {
+  exitReplay();
+  showToast('Back to the live forecast.', { durationMs: 2500 });
+});
+
+/** The sharper local forecast for a box, or the saved one during a replay. */
+function localWeather(box: BoundingBox): Promise<LocalForecast | null> {
+  return state.replay
+    ? Promise.resolve(state.replay.storm.localForecast)
+    : fetchLocalForecast(box);
+}
+
+/** Clear roads and panels, which belong to the forecast we're about to swap out. */
+function clearForNewForecast(): void {
+  spotLocalReq++; // ignore a local forecast that is still on its way
+  hideInfoCard();
+  hideGuide();
+  commute.close();
+  hideSaltCalculator();
+  roads.clear();
+  clearAreaBoundary();
+  state.areaMode = 'view';
+  setAlertIndicator(null);
+}
+
+/** Swap in a real past storm, fly to it, load its roads and press play. */
+async function startReplay(): Promise<void> {
+  const live = state.replay?.live ?? state.forecast;
+  if (!live || state.loadingRoads) {
+    showToast('Still loading. Try again in a moment.', { durationMs: 3000 });
+    return;
+  }
+  const info = STORMS[0];
+  const { place } = info;
+  showToast(`Loading the ${info.name} (${info.dates})\u2026`, { kind: 'loading' });
+  let storm: StormReplay;
+  try {
+    void loadSavedTown(place.lat, place.lon);
+    storm = await loadStorm(info);
+  } catch (err) {
+    console.error(err);
+    showToast('Could not load the saved storm. Try again in a moment.', { kind: 'error', durationMs: 5000 });
+    return;
+  }
+  clearForNewForecast();
+  state.replay = { storm, live };
+  state.forecast = storm.forecast;
+  state.localForecast = storm.localForecast;
+  setReplayTimes(true);
+  document.body.classList.add('is-replay');
+  getElement('replay-name', HTMLElement).textContent = `${info.name}, ${info.dates}`;
+  getElement('replay-facts', HTMLSpanElement).textContent = info.whatHappened;
+  replaySource.textContent = info.source.label;
+  replaySource.href = info.source.url;
+  replayBar.hidden = false;
+  timeline.setTimes(storm.forecast.times, 0);
+
+  const latlng = L.latLng(place.lat, place.lon);
+  state.picked = { name: place.name, latlng };
+  pickMarker.setLatLng(latlng).addTo(map);
+  flyToPlace(latlng, place.zoom, () => {
+    void loadFullTown(place.lat, place.lon).then(() => {
+      if (state.replay?.storm === storm && roads.count > 0) timeline.play();
+    });
+  });
+}
+
+function exitReplay(): void {
+  if (!state.replay) return;
+  const { live } = state.replay;
+  clearForNewForecast();
+  state.replay = null;
+  state.forecast = live;
+  state.localForecast = null;
+  setReplayTimes(false);
+  document.body.classList.remove('is-replay');
+  replayBar.hidden = true;
+  timeline.setTimes(live.times, 0);
+  updateRoadsButton();
+}
 
 // ---------- Roads, County Borders & Salt Calculator ----------
 
@@ -996,7 +1112,7 @@ async function loadViewRoads(): Promise<void> {
   try {
     const [{ roads: found, clamped }, localFc] = await Promise.all([
       fetchRoads(box),
-      fetchLocalForecast(box),
+      localWeather(box),
     ]);
     if (localFc) state.localForecast = localFc;
     const elevations = await fetchRoadElevations(found, center.lat, center.lng);
@@ -1044,7 +1160,8 @@ async function loadFullTown(lat: number, lon: number): Promise<void> {
   showToast('Finding official town borders…', { kind: 'loading' });
   startRoadsSkeleton('Finding town borders…');
   try {
-    const boundary = await fetchTownBoundary(lat, lon);
+    const saved = await loadSavedTown(lat, lon); // Quick jump towns come with the site
+    const boundary = saved?.boundary ?? (await fetchTownBoundary(lat, lon));
     if (!boundary) {
       state.loadingRoads = false;
       clearAreaBoundary();
@@ -1060,8 +1177,13 @@ async function loadFullTown(lat: number, lon: number): Promise<void> {
 
     state.areaMode = 'town';
     setAreaBoundaryOutline(boundary);
-    const cLat = (boundary.bounds.south + boundary.bounds.north) / 2;
-    const cLon = (boundary.bounds.west + boundary.bounds.east) / 2;
+    // Usually the whole town. A few borders are far bigger than the city itself
+    // (Anchorage's covers a mountain range), so there we use only the part we load.
+    const area =
+      saved?.area ??
+      clampBox(boundary.bounds, FULL_AREA_LIMITS.maxLatSpan, FULL_AREA_LIMITS.maxLonSpan, { lat, lon }).box;
+    const cLat = (area.south + area.north) / 2;
+    const cLon = (area.west + area.east) / 2;
     const centerPt = L.latLng(cLat, cLon);
     state.picked = { name: boundary.name, latlng: centerPt };
     void checkAlerts(centerPt);
@@ -1070,19 +1192,19 @@ async function loadFullTown(lat: number, lon: number): Promise<void> {
     const bottomPad = window.innerWidth >= 760 ? 120 : 260;
     map.fitBounds(
       [
-        [boundary.bounds.south, boundary.bounds.west],
-        [boundary.bounds.north, boundary.bounds.east],
+        [area.south, area.west],
+        [area.north, area.east],
       ],
       { paddingTopLeft: [24, 78], paddingBottomRight: [rightPad, bottomPad], maxZoom: 14 }
     );
 
     showToast(`Loading roads & local 3 km weather in ${boundary.name}…`, { kind: 'loading' });
     const [{ roads: allInBox, clamped }, localFc] = await Promise.all([
-      fetchRoads(boundary.bounds, { fullArea: true }),
-      fetchLocalForecast(boundary.bounds),
+      saved ?? fetchRoads(boundary.bounds, { fullArea: true, center: { lat, lon } }),
+      localWeather(area),
     ]);
     if (localFc) state.localForecast = localFc;
-    const inTown = filterRoadsInBoundary(allInBox, boundary);
+    const inTown = saved ? allInBox : filterRoadsInBoundary(allInBox, boundary);
     const townRoads = inTown.length > 0 ? inTown : allInBox;
     const elevations = await fetchRoadElevations(townRoads, cLat, cLon);
 
@@ -1175,7 +1297,7 @@ async function loadFullCounty(lat: number, lon: number): Promise<void> {
     });
     const [{ roads: allInBox, clamped }, localFc] = await Promise.all([
       fetchRoads(boundary.bounds, fitsFullRoads ? { fullArea: true } : { countyOnly: true }),
-      fetchLocalForecast(boundary.bounds),
+      localWeather(boundary.bounds),
     ]);
     if (localFc) state.localForecast = localFc;
     const inCounty = filterRoadsInBoundary(allInBox, boundary);
@@ -1252,7 +1374,8 @@ welcomeModal.querySelector('.fineprint')?.after(
 function openModelModal(): void {
   welcomeModal.hidden = false;
   revealText(welcomeTitle, welcomeTitleText, true);
-  getElement('welcome-ok', HTMLButtonElement).focus();
+  getElement('welcome-ok', HTMLButtonElement).focus({ preventScroll: true });
+  welcomeModal.scrollTop = 0; // open at the top, not at the button
 }
 
 function closeModelModal(): void {
@@ -1279,6 +1402,7 @@ document.addEventListener('keydown', (event) => {
 
 // ---------- Start ----------
 
+fillChecks();
 setupTutorial();
 applyAudienceMode(state.audience);
 map.fitBounds(bounds, { paddingTopLeft: [14, 84], paddingBottomRight: [14, 130] });
