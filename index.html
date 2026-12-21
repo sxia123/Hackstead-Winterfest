@@ -148,6 +148,10 @@
               <span class="demo-menu__title">Active winter storm</span>
               <span id="demo-storm-sub" class="demo-menu__sub shimmer-text">Scanning 48-hour US forecast…</span>
             </button>
+            <button id="demo-replay-btn" class="demo-menu__replay" type="button" role="menuitem">
+              <span class="demo-menu__title">Replay a real storm</span>
+              <span id="demo-replay-sub" class="demo-menu__sub"></span>
+            </button>
             <div class="demo-menu__divider">Case-study towns</div>
             <div id="demo-presets" class="demo-menu__list"></div>
           </div>
@@ -189,6 +193,18 @@
 
     <!-- Status / loading toast -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <!-- Stays up for the whole replay, so nobody mistakes an old storm for today's weather -->
+    <div id="replay-bar" class="replay-bar" role="region" aria-label="Storm replay" hidden>
+      <div class="replay-bar__head">
+        <p class="replay-bar__title"><span class="replay-bar__tag">Replay</span> <strong id="replay-name"></strong></p>
+        <button id="replay-exit" class="replay-bar__exit" type="button">Back to live</button>
+      </div>
+      <p class="replay-bar__text">
+        <span id="replay-facts"></span>
+        <a id="replay-source" target="_blank" rel="noopener"></a>
+      </p>
+    </div>
 
     <!-- Zoomed-in road & county calculation triggers anchored neatly above the bottom dock -->
     <div id="area-actions" class="area-actions" hidden>
@@ -438,6 +454,13 @@
           </div>
         </div>
 
+        <!-- Crew mode: this plan compared with salting every road -->
+        <div id="salt-compare" class="salt-compare" hidden>
+          <p class="salt-compare__head"><strong id="salt-compare-pct"></strong> than salting every road</p>
+          <div class="salt-compare__bar" aria-hidden="true"><span id="salt-compare-fill"></span></div>
+          <p id="salt-compare-text" class="salt-compare__text"></p>
+        </div>
+
         <!-- Shown when no road needs attention right now: points to the hour when they will -->
         <div id="salt-peak-note" class="salt-peak-note" role="status" hidden>
           <p id="salt-peak-text" class="salt-peak-note__text"></p>
@@ -483,7 +506,13 @@
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M12 4v11m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
-              <span>Export Dispatch CSV</span>
+              <span>Export CSV</span>
+            </button>
+            <button id="salt-print-btn" class="salt-calc__export-btn" type="button" title="Print a one-page route sheet for a crew">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v7H7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span>Print crew sheet</span>
             </button>
             <details class="salt-calc__procedure">
               <summary><span class="m-plus" aria-hidden="true"></span>DOT / TAC rules &amp; sources</summary>
@@ -626,6 +655,9 @@
       </div>
     </div>
 
+    <!-- Only visible on paper (see "Printed crew sheet" in style.css) -->
+    <section id="crew-sheet" class="crew-sheet" aria-hidden="true"></section>
+
     <!-- "How the ice & salt model works" modal -->
     <div id="welcome" class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title" hidden>
       <div class="welcome__card">
@@ -660,6 +692,16 @@
             <span>Switch between Driver mode (commute checker &amp; driving windows) and Crew mode (All roads vs. County-salted routes, 50-state DOT manuals, truckloads &amp; CSV export).</span>
           </li>
         </ol>
+
+        <section class="checks" aria-labelledby="checks-title">
+          <h3 id="checks-title">What we checked</h3>
+          <ul>
+            <li id="check-sensors"></li>
+            <li id="check-storm"></li>
+          </ul>
+          <h3>What WARP can't tell you</h3>
+          <ul id="check-limits"></ul>
+        </section>
 
         <p class="fineprint">
           Planning estimate from open forecast &amp; terrain data (Open-Meteo, OpenStreetMap, OSRM, US Census, Statistics Canada, NWS, Environment Canada). Always follow official warnings and field conditions.

@@ -11,7 +11,7 @@ Use the **`Driver` | `Crew`** switch at the top right to tailor every screen, re
 | Mode | Best for | What changes |
 | :--- | :--- | :--- |
 | **`Driver`** *(default)* | Everyday commuters & residents | Uses plain-English risk labels (**Avoid / Caution / OK**, **Snowpack**, **Snow/Rain**), hides DOT salt calculations, highlights 48-hour **driving windows**, and keeps focus on **Check My Commute** and local hazard stretches. |
-| **`Crew`** | County & town highway departments | Unlocks **48-state + AK/HI/DC (50 states + DC)** DOT salt rate tables, **Pre-wet salt** vs **Dry rock salt** method toggles, 10-ton truckload totals, official **County borders**, and **Export Dispatch CSV**. |
+| **`Crew`** | County & town highway departments | Unlocks **48-state + AK/HI/DC (50 states + DC)** DOT salt rate tables, **Pre-wet salt** vs **Dry rock salt** method toggles, 10-ton truckload totals, official **County borders**, and **Export CSV**. |
 
 Your mode, unit system, theme, saved home town, and recent searches stay saved in your browser (`localStorage`).
 
@@ -36,6 +36,10 @@ Click **Quick jump** in the top bar for one-click navigation to:
 1. **My home town** *(shown once you pin a home location)*
 2. **Active winter storm** — automatically scans the entire 50-state 48-hour forecast and jumps to the highest-risk storm zone right now.
 3. **Case-study towns** — preset benchmarks (Ithaca, NY; Buffalo, NY; Duluth, MN; Denver, CO; Anchorage, AK; Honolulu, HI) with live temperature and 24-hour risk badges.
+
+### Replaying a Real Storm
+
+Choose **`Replay a real storm`** in the Quick jump menu to watch the April 2023 Montréal ice storm hour by hour. It uses the forecast archived for those days, not today's weather. Tap **`Back to live`** to return. Routes, alerts and the storm guide only work with the live forecast.
 
 ### Saving Your Home Town
 In the Spot Card (left panel after picking any place), click **`Set home`** (`Home ✓`). On future visits, the app opens directly to your home town and pins it inside **Quick jump** and search quick-picks.
@@ -118,7 +122,8 @@ In **`Crew`** mode:
 - **`Pre-wet salt` | `Dry rock salt`:** Switch treatment method (pre-wetting melts down to `0°F` / `-18°C`; dry rock salt loses effectiveness around `15°F` / `-9°C`, after which the drawer flags **`Blends / sand`**).
 - **State DOT Selector:** Auto-detects the state from official Census state boundaries (all 50 states + DC) or lets you override manually, with expandable **`State DOT rules & sources`**.
 - **Filter Tabs:** `All`, `Needs salt` *(Driver: `Risky`)*, `High risk`, and `Bridges & hills`. Clicking any road row zooms the map directly to that segment and opens its telemetry popup.
-- **`Export Dispatch CSV`:** Downloads an RFC-4180 spreadsheet matrix sorted by priority with columns including `Priority`, `Road Name`, `Route Ref`, `Jurisdiction`, `Risk Level`, `Bridge`, `Steep Grade`, `Slope (%)`, `Elevation (ft)`, `Air Temp (F)`, `Est Pavement Temp (F)`, `DOT Agency`, `Rate`, `Est Salt`, and `Treatment Action`.
+- **`Print crew sheet`:** Opens a one-page route sheet with the most urgent roads, the salt each one needs and the number of truckloads.
+- **`Export CSV`:** Downloads an RFC-4180 spreadsheet matrix sorted by priority with columns including `Priority`, `Road Name`, `Route Ref`, `Jurisdiction`, `Risk Level`, `Bridge`, `Steep Grade`, `Slope (%)`, `Elevation (ft)`, `Air Temp (F)`, `Est Pavement Temp (F)`, `DOT Agency`, `Rate`, `Est Salt`, and `Treatment Action`.
 
 ---
 

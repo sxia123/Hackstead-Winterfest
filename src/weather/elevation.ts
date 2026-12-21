@@ -94,10 +94,7 @@ export async function fetchRoadElevations(
   centerLat: number,
   centerLon: number
 ): Promise<ElevationLookup> {
-  // Choose quantization step so a dense city stays within ~300 unique points.
-  let stepDeg = 0.002; // ~220 m
-  if (roads.length > 350) stepDeg = 0.003;
-  if (roads.length > 750) stepDeg = 0.0045;
+  const stepDeg = elevationStep(roads.length);
 
   const missing = new Map<string, { lat: number; lon: number }>();
 
@@ -189,6 +186,20 @@ export async function fetchRoadElevations(
       return weight > 0.001 ? sum / weight : null;
     },
   };
+}
+
+/** Spacing of the height samples: wider apart for more roads, to keep requests down. */
+export function elevationStep(roadCount: number): number {
+  if (roadCount > 750) return 0.0045; // ~500 m
+  if (roadCount > 350) return 0.003;
+  return 0.002; // ~220 m
+}
+
+/** Fill in heights we already know (see geo/savedTowns.ts), so they aren't requested. */
+export function primeElevations(step: number, cells: [row: number, col: number, meters: number][]): void {
+  for (const [row, col, meters] of cells) {
+    elevCache.set(`${quantize(row * step, step)},${quantize(col * step, step)}`, meters);
+  }
 }
 
 function quantize(value: number, step: number): number {

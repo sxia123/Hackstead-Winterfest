@@ -1,0 +1,9 @@
+{
+  "checkedOn": "2026-12-21",
+  "storm": "montreal-2023",
+  "freezingRainHours": 16,
+  "warnedHours": 6,
+  "highHours": 4,
+  "firstWarningHoursLate": 2,
+  "otherHoursWarned": 0
+}

@@ -7,6 +7,10 @@
     "dev": "vite --host",
     "build": "tsc && vite build",
     "typecheck": "tsc",
+    "save-towns": "node scripts/save-towns.mjs",
+    "save-storm": "node scripts/save-storm.mjs",
+    "check-storm": "node scripts/check-storm.mjs",
+    "check-road-temps": "node scripts/check-road-temps.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

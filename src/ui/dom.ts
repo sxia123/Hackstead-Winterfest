@@ -13,14 +13,24 @@ export function getElement<T extends HTMLElement>(id: string, kind: { new (): T 
   return el;
 }
 
-/** "Sat 3 PM" in the viewer's own time zone. */
+let replaying = false;
+/** During a storm replay, times show their date and never say "Now". */
+export function setReplayTimes(on: boolean): void {
+  replaying = on;
+}
+
+/** "Sat 3 PM" in the viewer's own time zone. During a replay, "Apr 5, 3 PM". */
 export function formatHour(date: Date): string {
+  if (replaying) {
+    return date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric' });
+  }
   return date.toLocaleString(undefined, { weekday: 'short', hour: 'numeric' });
 }
 
 /** "Now", "In 1 hour", "In 5 hours". */
 export function hoursFromNow(hourIndex: number): string {
   const h = Math.round(hourIndex);
+  if (replaying) return `Hour ${h + 1}`;
   if (h === 0) return 'Now';
   return `In ${h} hour${h === 1 ? '' : 's'}`;
 }

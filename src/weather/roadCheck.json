@@ -1,0 +1,62 @@
+{
+  "checkedOn": "2026-12-21",
+  "stations": 33,
+  "hours": 9209,
+  "medianErrorF": 2.7,
+  "averageBiasF": -1.1,
+  "within5F": 77,
+  "sameSideOfFreezing": 89,
+  "sensorFrozenShare": 54,
+  "frozenCaught": 95,
+  "night": {
+    "hours": 5490,
+    "medianErrorF": 2.6,
+    "averageBiasF": -1.6,
+    "within5F": 80,
+    "sameSideOfFreezing": 89
+  },
+  "day": {
+    "hours": 3719,
+    "medianErrorF": 2.9,
+    "averageBiasF": -0.2,
+    "within5F": 74,
+    "sameSideOfFreezing": 90
+  },
+  "airTempOnly": {
+    "hours": 9209,
+    "medianErrorF": 3.9,
+    "averageBiasF": -4.2,
+    "within5F": 61,
+    "sameSideOfFreezing": 87
+  },
+  "byState": {
+    "MN": {
+      "hours": 2880,
+      "medianErrorF": 2.1,
+      "averageBiasF": -1.2,
+      "within5F": 87,
+      "sameSideOfFreezing": 94
+    },
+    "WI": {
+      "hours": 1047,
+      "medianErrorF": 2.2,
+      "averageBiasF": 0.4,
+      "within5F": 80,
+      "sameSideOfFreezing": 87
+    },
+    "IA": {
+      "hours": 2721,
+      "medianErrorF": 2.7,
+      "averageBiasF": -1,
+      "within5F": 83,
+      "sameSideOfFreezing": 88
+    },
+    "CO": {
+      "hours": 2561,
+      "medianErrorF": 4.1,
+      "averageBiasF": -1.7,
+      "within5F": 60,
+      "sameSideOfFreezing": 85
+    }
+  }
+}

@@ -112,7 +112,9 @@ export function countTo(el: HTMLElement, text: string, durationMs = 700): void {
 
   const start = performance.now();
   const step = (now: number): void => {
-    const p = Math.min(1, (now - start) / durationMs);
+    // `now` is when the frame began, which can be well before `start` if a big city
+    // took a while to score. Without the clamp, numbers would dip below zero.
+    const p = clamp((now - start) / durationMs, 0, 1);
     const eased = 1 - Math.pow(1 - p, 3);
     let i = 0;
     el.textContent = text.replace(NUMBER, () => {

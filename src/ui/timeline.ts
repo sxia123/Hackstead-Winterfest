@@ -28,8 +28,11 @@ export class Timeline {
     this.playBtn.addEventListener('click', () => (this.playing ? this.pause() : this.play()));
   }
 
-  setTimes(times: Date[]): void {
+  /** Load a new set of hours. Pass startAt to also move there (a replay starts at 0). */
+  setTimes(times: Date[], startAt?: number): void {
+    this.pause();
     this.times = times;
+    if (startAt !== undefined) this.hour = startAt;
     this.slider.max = String(times.length - 1);
     this.renderDayMarks();
     this.setHour(Math.min(this.hour, times.length - 1));
@@ -74,7 +77,9 @@ export class Timeline {
   }
 
   private tick = (now: number): void => {
-    const seconds = (now - this.lastFrame) / 1000;
+    // The first frame can be stamped before play() ran (when the page was busy drawing),
+    // which would send time backwards past hour 0. So never go below zero.
+    const seconds = Math.max(0, now - this.lastFrame) / 1000;
     this.lastFrame = now;
     const next = this.hour + seconds * HOURS_PER_SECOND;
     if (next >= this.times.length - 1) {

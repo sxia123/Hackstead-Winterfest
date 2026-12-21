@@ -271,7 +271,7 @@ function pickBestBoundary(candidates: TigerResult[]): TigerResult {
   return candidates[0];
 }
 
-function buildTownBoundary(
+export function buildTownBoundary(
   name: string,
   kind: 'town' | 'county',
   lonLatRings: [number, number][][]

@@ -93,7 +93,7 @@ export function showInfoCard(
   revealText(place, placeName, opening);
   swapText(time, `${formatHour(when)} · ${hoursFromNow(hourIndex)}`);
   sourceBadge.hidden = report.source !== 'local';
-  sourceBadge.textContent = 'Local 3 km';
+  sourceBadge.textContent = document.body.classList.contains('is-replay') ? 'Storm replay' : 'Local 3 km';
 
   homeBtn.setAttribute('aria-pressed', String(isHome));
   homeBtn.title = isHome ? 'Saved as your home town (click to remove)' : 'Save as your home town';

@@ -11,6 +11,7 @@ import type { AreaSaltSummary, AudienceMode, RoadCalculation, RoadScope } from '
 import { RISK_LEVELS } from '../weather/risk';
 import { ALL_STATES } from '../weather/saltCharts';
 import type { SaltMethod } from '../weather/saltCharts';
+import { printCrewSheet, truckloads } from './crewSheet';
 import { formatHour, getElement } from './dom';
 import { exportDispatchMatrixCsv } from './exportMatrix';
 import { addSlidingThumb, confettiFrom, countTo, flashSuccess, swapText, tiltAll } from './motion';
@@ -30,7 +31,6 @@ import type { UnitSystem } from './units';
 type RoadFilter = 'all' | 'treat' | 'high' | 'hazard';
 
 const MAX_LIST_ITEMS = 120;
-const TONS_PER_TRUCK = 10; // standard 10-ton municipal tandem salt truck
 
 const panel = getElement('salt-calc', HTMLElement);
 const bodyEl = getElement('salt-calc-body', HTMLDivElement);
@@ -70,6 +70,12 @@ const roadListEl = getElement('salt-road-list', HTMLUListElement);
 const peakNoteEl = getElement('salt-peak-note', HTMLDivElement);
 const peakTextEl = getElement('salt-peak-text', HTMLParagraphElement);
 const peakBtn = getElement('salt-peak-btn', HTMLButtonElement);
+
+const printBtn = getElement('salt-print-btn', HTMLButtonElement);
+const compareEl = getElement('salt-compare', HTMLDivElement);
+const comparePctEl = getElement('salt-compare-pct', HTMLElement);
+const compareFillEl = getElement('salt-compare-fill', HTMLSpanElement);
+const compareTextEl = getElement('salt-compare-text', HTMLParagraphElement);
 
 let activeFilter: RoadFilter = 'all';
 let lastSummary: AreaSaltSummary | null = null;
@@ -148,6 +154,14 @@ export function setupSaltCalculator(callbacks: SaltCalculatorCallbacks): void {
     flashSuccess(exportBtn, 'CSV ready');
     confettiFrom(exportBtn, 26);
     showToast(`Exported ${lastSummary.roadsCount} roads to dispatch CSV.`, { durationMs: 3000 });
+  });
+
+  printBtn.addEventListener('click', () => {
+    if (!lastSummary) return;
+    const replayName = document.body.classList.contains('is-replay')
+      ? getElement('replay-name', HTMLElement).textContent
+      : null;
+    printCrewSheet(lastSummary, lastAreaLabel, lastUnits, replayName);
   });
 
   toggleBtn.addEventListener('click', () => {
@@ -263,7 +277,13 @@ export function showSaltCalculator(
   swapText(agencyEl, titleText);
   agencyEl.title = titleText;
 
-  weatherBadgeEl.textContent = summary.weatherSource === 'local' ? '3 km model' : 'US grid';
+  // A replay's archived forecast isn't always on the 3 km model, so don't claim it is.
+  const replay = document.body.classList.contains('is-replay');
+  weatherBadgeEl.textContent = replay
+    ? 'Storm replay'
+    : summary.weatherSource === 'local'
+      ? '3 km model'
+      : 'US grid';
   weatherBadgeEl.dataset.local = String(summary.weatherSource === 'local');
   weatherBadgeEl.title =
     summary.weatherSource === 'local'
@@ -326,7 +346,7 @@ export function showSaltCalculator(
     if (summary.totalSaltLb > 0) {
       countTo(kpiTotalEl, formatSaltTotal(summary.totalSaltLb, summary.totalSaltKg, units));
       const tons = summary.totalSaltLb / 2000;
-      const trucks = Math.max(1, Math.ceil(tons / TONS_PER_TRUCK));
+      const trucks = truckloads(summary.totalSaltLb);
       swapText(
         kpiMethodEl,
         tons >= 1
@@ -352,6 +372,7 @@ export function showSaltCalculator(
     swapText(kpiMedEl, `${summary.counts.medium} med · ${summary.hazardCount} zones`);
   }
 
+  renderSaltCompare(summary, units, audience);
   renderPeakNote(summary, units, audience);
 
   // Contextual method explanation (Crew mode)
@@ -396,6 +417,25 @@ export function showSaltCalculator(
   }
 }
 
+/** Crew mode: compare this plan with salting every road. */
+function renderSaltCompare(summary: AreaSaltSummary, units: UnitSystem, audience: AudienceMode): void {
+  const every = summary.saltEveryRoad;
+  // Round down, so we never claim more than the numbers show (or a silly "100% less").
+  const pctLess = every ? Math.floor((1 - summary.totalSaltLb / every.totalLb) * 100) : 0;
+  if (!every || audience !== 'crew' || pctLess < 1) {
+    compareEl.hidden = true;
+    return;
+  }
+  const roads = (n: number): string => `${n.toLocaleString('en-US')} road${n === 1 ? '' : 's'}`;
+  countTo(comparePctEl, `${pctLess}% less salt`);
+  compareFillEl.style.width = `${100 - pctLess}%`;
+  compareTextEl.textContent =
+    `This plan: ${formatSaltTotal(summary.totalSaltLb, summary.totalSaltKg, units)} on ${roads(summary.treatRoadCount)}. ` +
+    `Every road at the same average rate: ${formatSaltTotal(every.totalLb, every.totalKg, units)}. ` +
+    `${roads(every.skippedRoads)} can wait: low ice risk.`;
+  compareEl.hidden = false;
+}
+
 /**
  * "Nothing needed right now" note. A bare "0 lb" looks broken when a storm is
  * coming later (the Quick jump badge rates the worst of the next 24 h), so say
@@ -415,10 +455,16 @@ function renderPeakNote(
   if (audience === 'crew') {
     const total = formatSaltTotal(peak.totalSaltLb, peak.totalSaltKg, units);
     const roadsWord = peak.treatRoadCount === 1 ? 'road' : 'roads';
+    // Zero salt can also mean "icy, but too cold for plain salt". Never call that fine.
+    const blend = summary.blendOnlyCount;
+    const now =
+      blend > 0
+        ? `Too cold for plain salt at this hour: ${blend.toLocaleString('en-US')} icy ${blend === 1 ? 'road needs' : 'roads need'} a salt blend or sand.`
+        : 'No salt needed at this hour.';
     peakTextEl.textContent =
       peak.totalSaltLb > 0
-        ? `No salt needed at this hour. Salt needs peak around ${when}: ${total} on ${peak.treatRoadCount} ${roadsWord}.`
-        : `No salt needed at this hour. Risk peaks around ${when} (${peak.high} high, ${peak.medium} medium).`;
+        ? `${now} Salt needs peak around ${when}: ${total} on ${peak.treatRoadCount} ${roadsWord}.`
+        : `${now} Risk peaks around ${when} (${peak.high} high, ${peak.medium} medium).`;
   } else {
     const risky = peak.high + peak.medium;
     peakTextEl.textContent = `Roads look OK at this hour. Ice risk peaks around ${when}: ${risky} risky ${risky === 1 ? 'road' : 'roads'} (${peak.high} high).`;
